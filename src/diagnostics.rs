@@ -4,11 +4,13 @@ use std::{fmt, io::Write};
 pub enum Failure {
     Window,
     Renderer,
+    Mode,
     Storage,
 }
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Mode => f.write_str("Для имитации запустите HappRS с --demo --simulate."),
             Self::Storage => {
                 f.write_str("Ошибка каталога. Проверьте права на папку данных и версию базы.")
             }

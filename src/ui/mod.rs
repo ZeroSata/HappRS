@@ -13,6 +13,8 @@ pub mod theme;
 use theme::*;
 
 use crate::jobs::Job;
+use happrs::engine::Simulation;
+use happrs::session::Phase;
 use happrs::{domain::Catalog, subscriptions::Request};
 pub struct Client<'a> {
     data: &'a mut Catalog,
@@ -20,6 +22,7 @@ pub struct Client<'a> {
     query: String,
     labels: std::collections::HashMap<i64, flags::Label>,
     session_state: happrs::session::Session,
+    simulation: Option<Simulation>,
     active_server: Option<panel::Server>,
     expanded: bool,
     page: usize,
@@ -51,6 +54,7 @@ impl<'a> Client<'a> {
         Self {
             expanded: data.expanded,
             session_state: Default::default(),
+            simulation: None,
             active_server: None,
             labels: Default::default(),
             data,
@@ -75,6 +79,12 @@ impl<'a> Client<'a> {
             message: String::new(),
         }
     }
+    pub fn enable_simulation(&mut self) {
+        if self.demo && self.simulation.is_none() {
+            self.simulation = Some(Simulation::default());
+        }
+    }
+
     fn draw(&mut self, ui: &mut Ui) {
         if let Some(message) = self.job.poll(self.data) {
             match message {
@@ -97,11 +107,36 @@ impl<'a> Client<'a> {
             }
             self.labels.clear();
         }
-        if self.job.busy() {
+        if let Some(sim) = &mut self.simulation {
+            let previous = sim.error();
+            sim.poll(&mut self.session_state);
+            if let Some(err) = sim.error()
+                && previous != Some(err)
+            {
+                self.notify(err.to_string());
+            }
+            if matches!(self.session_state.phase(), Phase::Idle) {
+                self.active_server = None;
+            }
+            if matches!(self.session_state.phase(), Phase::NeedsRecovery(_)) {
+                self.closing = false;
+                self.page = 0;
+            }
+        }
+        if self.job.busy() || self.simulation.as_ref().is_some_and(Simulation::busy) {
+            let delay =
+                if !self.job.busy() && matches!(self.session_state.phase(), Phase::Connected(..)) {
+                    250
+                } else {
+                    80
+                };
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
+                .request_repaint_after(std::time::Duration::from_millis(delay));
             if ui.input(|i| i.viewport().close_requested()) {
                 self.job.cancel();
+                if let Some(sim) = &mut self.simulation {
+                    sim.stop(&mut self.session_state);
+                }
                 ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
                 self.closing = true;
             }

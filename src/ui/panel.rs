@@ -1,5 +1,5 @@
 use super::*;
-use happrs::session::Phase;
+use happrs::engine::{ProcessEngine, mock::Scenario};
 
 #[derive(Clone)]
 pub(super) struct Server {
@@ -8,6 +8,30 @@ pub(super) struct Server {
     pub label: flags::Label,
 }
 impl Client<'_> {
+    fn toggle(&mut self, selected: Option<&Server>) {
+        let Some(sim) = &mut self.simulation else {
+            return;
+        };
+        if self.closing {
+            return;
+        }
+        if sim.busy() {
+            sim.stop(&mut self.session_state);
+            return;
+        }
+        let Some(server) = selected else { return };
+        let Ok(path) = std::env::current_exe() else {
+            self.notify("Не удалось определить путь к HappRS.".into());
+            return;
+        };
+        let core =
+            ProcessEngine::simulation(path, Scenario::Normal, std::time::Duration::from_secs(5));
+        match sim.start(&mut self.session_state, server.id, core) {
+            Ok(()) => self.active_server = Some(server.clone()),
+            Err(error) => self.notify(error.to_string()),
+        }
+    }
+
     fn displayed(&self) -> Option<Server> {
         let active = match self.session_state.phase() {
             Phase::Idle => None,
@@ -38,7 +62,12 @@ impl Client<'_> {
     pub(super) fn session_panel(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         background(&p, r);
-        let mode = Rect::from_min_size(r.right_top() + vec2(-164., 24.), vec2(140., 32.));
+        let testing = self.simulation.is_some();
+        let mode = if testing {
+            Rect::from_center_size(r.center_top() + vec2(0., 40.), vec2(212., 32.))
+        } else {
+            Rect::from_min_size(r.right_top() + vec2(-164., 24.), vec2(140., 32.))
+        };
         p.rect_filled(mode, 5, Color32::from_white_alpha(18));
         p.rect_stroke(
             mode,
@@ -46,29 +75,42 @@ impl Client<'_> {
             Stroke::new(1., Color32::from_white_alpha(18)),
             StrokeKind::Inside,
         );
-        p.text(
-            mode.left_center() + vec2(12., 0.),
-            Align2::LEFT_CENTER,
-            "Прокси",
-            FontId::proportional(14.),
-            MUTED,
-        );
-        icons::icon(
-            &p,
-            "chevron-down",
-            mode.right_center() - vec2(17., 0.),
-            16.,
-            MUTED,
-        );
-        ui.interact(mode, Id::unique("mode"), Sense::hover())
-            .on_hover_text("Режимы недоступны до интеграции ядра");
+        if testing {
+            p.text(
+                mode.center(),
+                Align2::CENTER_CENTER,
+                "ИМИТАЦИЯ · БЕЗ СЕТИ",
+                semibold(13.),
+                Color32::LIGHT_BLUE,
+            );
+        } else {
+            p.text(
+                mode.left_center() + vec2(12., 0.),
+                Align2::LEFT_CENTER,
+                "Прокси",
+                FontId::proportional(14.),
+                MUTED,
+            );
+            icons::icon(
+                &p,
+                "chevron-down",
+                mode.right_center() - vec2(17., 0.),
+                16.,
+                MUTED,
+            );
+            ui.interact(mode, Id::unique("mode"), Sense::hover())
+                .on_hover_text("Режимы недоступны до интеграции ядра");
+        }
         let c = r.center_top() + vec2(0., 180.);
+        let error = self.simulation.as_ref().and_then(Simulation::error);
         let (status, color) = match self.session_state.phase() {
+            Phase::Idle if error.is_some() => ("ОШИБКА", Color32::LIGHT_RED),
             Phase::Idle => ("ОТКЛЮЧЕНО", ACCENT),
-            Phase::Starting(_) | Phase::ApplyingProxy(_) => ("ЗАПУСК", Color32::LIGHT_BLUE),
+            Phase::Starting(_) => ("ЗАПУСК", Color32::LIGHT_BLUE),
+            Phase::ApplyingProxy(_) => ("ПОДКЛЮЧЕНИЕ", Color32::LIGHT_BLUE),
             Phase::Connected(_, _) => ("ПОДКЛЮЧЕНО", Color32::LIGHT_GREEN),
             Phase::Stopping(_) => ("ОСТАНОВКА", Color32::LIGHT_BLUE),
-            Phase::NeedsRecovery(_) => ("СБОЙ", Color32::LIGHT_RED),
+            Phase::NeedsRecovery(_) => ("ВОССТАНОВЛЕНИЕ", Color32::LIGHT_RED),
         };
         for i in (0..20).rev() {
             p.circle_filled(
@@ -119,17 +161,40 @@ impl Client<'_> {
             semibold(16.),
             Color32::WHITE,
         );
-        ui.interact(
-            Rect::from_center_size(c, Vec2::splat(180.)),
-            Id::unique("power"),
-            Sense::hover(),
-        )
-        .on_hover_text("Подключение пока недоступно");
         let selected = self.displayed();
         if !matches!(self.session_state.phase(), Phase::Idle) {
             self.active_server = selected.clone();
         } else {
             self.active_server = None;
+        }
+        let (enabled, hint) = match self.session_state.phase() {
+            _ if !testing => (false, "Подключение пока недоступно"),
+            Phase::Stopping(_) => (false, "Дождитесь остановки"),
+            Phase::NeedsRecovery(_) => (true, "Повторить завершение процесса"),
+            Phase::Idle if selected.is_none() => (false, "Выберите сервер"),
+            Phase::Idle => (true, "Запустить имитацию"),
+            Phase::Connected(..) => (true, "Остановить имитацию"),
+            _ => (true, "Отменить запуск"),
+        };
+        let sense = if enabled && !self.closing {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let power = ui
+            .interact(
+                Rect::from_center_size(c, Vec2::splat(180.)),
+                Id::unique("power"),
+                sense,
+            )
+            .on_hover_text(if let Some(e) = error {
+                format!("{e}\n{hint}")
+            } else {
+                hint.into()
+            });
+        if power.clicked() && !power.double_clicked() && !power.triple_clicked() {
+            self.toggle(selected.as_ref());
+            ui.ctx().request_repaint();
         }
         let bottom = r.center_bottom();
         let center = bottom - vec2(0., 136.);

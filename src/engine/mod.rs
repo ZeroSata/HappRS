@@ -2,7 +2,9 @@
 pub mod config;
 pub mod mock;
 mod process;
+mod simulation;
 pub use process::ProcessEngine;
+pub use simulation::Simulation;
 
 use crate::session::Attempt;
 use std::fmt;

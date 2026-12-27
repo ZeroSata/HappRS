@@ -188,3 +188,80 @@ fn failed_draft_can_be_corrected_in_small_window() {
     app.dismiss(&ctx);
     assert!(app.input.is_empty());
 }
+
+#[test]
+fn explicit_demo_and_close_wait_for_worker() {
+    use happrs::{
+        engine::{Engine, EngineError, Health},
+        session::Attempt,
+    };
+    use std::time::{Duration, Instant};
+    struct Waiting;
+    impl Engine for Waiting {
+        fn launch(&mut self, _: Attempt) -> Result<(), EngineError> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Result<Health, EngineError> {
+            Ok(Health::Starting)
+        }
+        fn stop(&mut self) -> Result<(), EngineError> {
+            Ok(())
+        }
+    }
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, true).unwrap();
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, false, &mut job);
+    app.enable_simulation();
+    assert!(app.simulation.is_none());
+    drop(app);
+    let mut app = Client::new(&mut data, true, &mut job);
+    assert!(app.simulation.is_none());
+    app.enable_simulation();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(740., 470.);
+    draw_frame(&ctx, &mut app, size, 1.);
+    let shapes = draw_frame(&ctx, &mut app, size, 1.);
+    assert!(
+        shapes
+            .iter()
+            .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="ИМИТАЦИЯ · БЕЗ СЕТИ"))
+    );
+    app.simulation
+        .as_mut()
+        .unwrap()
+        .start(&mut app.session_state, 11, Waiting)
+        .unwrap();
+    let frame = |app: &mut Client, close: bool| {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        if close {
+            input
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .events
+                .push(ViewportEvent::Close);
+        }
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        output.viewport_output[&ViewportId::ROOT].commands.clone()
+    };
+    assert!(
+        frame(&mut app, true)
+            .iter()
+            .any(|c| matches!(c, ViewportCommand::CancelClose))
+    );
+    let end = Instant::now() + Duration::from_secs(3);
+    while !frame(&mut app, false)
+        .iter()
+        .any(|c| matches!(c, ViewportCommand::Close))
+    {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(app.session_state.phase(), Phase::Idle);
+}

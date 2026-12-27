@@ -26,6 +26,10 @@ fn launch() -> Result<(), Failure> {
         ..Default::default()
     };
     let demo = std::env::args_os().any(|a| a == "--demo");
+    let simulate = std::env::args_os().any(|a| a == "--simulate");
+    if (simulate && !demo) || std::env::args_os().any(|a| a == "--mock-core") {
+        return Err(Failure::Mode);
+    }
     let mut db =
         rusqlite::Connection::open(platform::database(demo)?).map_err(|_| Failure::Storage)?;
     let mut catalog =
@@ -38,7 +42,11 @@ fn launch() -> Result<(), Failure> {
         options,
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
-            Ok(Box::new(ui::Client::new(state, demo, worker)))
+            let mut app = ui::Client::new(state, demo, worker);
+            if simulate {
+                app.enable_simulation();
+            }
+            Ok(Box::new(app))
         }),
     )
     .map_err(|_| Failure::Window)?;
@@ -58,5 +66,6 @@ fn main() -> ExitCode {
         Err(Failure::Window) => ExitCode::from(2),
         Err(Failure::Storage) => ExitCode::from(3),
         Err(Failure::Renderer) => ExitCode::from(4),
+        Err(Failure::Mode) => ExitCode::from(5),
     }
 }
