@@ -8,7 +8,6 @@ pub fn logo() -> IconData {
         height: 64,
     }
 }
-#[cfg(test)]
 pub fn exists(key: &str) -> bool {
     pixels(key).is_some()
 }

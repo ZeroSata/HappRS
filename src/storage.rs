@@ -31,6 +31,10 @@ INSERT INTO sequence SELECT coalesce(max(id),0)+1 FROM nodes;
 PRAGMA user_version=2;",
         )?;
     }
+    if demo {
+        tx.execute_batch("UPDATE nodes SET description='VLESS / TCP / REALITY' WHERE description='Демонстрация';
+    INSERT OR IGNORE INTO nodes VALUES(23,2,'🇯🇵 Токио 🎮','VLESS / TCP / REALITY',3),(24,2,'[EU] Европа','VLESS / TCP / REALITY',4),(25,2,'FINANCE • резерв','VLESS / TCP / REALITY',5),(26,2,'🇩🇪 Франкфурт ⚡','VLESS / TCP / REALITY',6);")?;
+    }
     let (selected, expanded) = tx.query_row(
         "SELECT selected,expanded FROM preferences WHERE id=1",
         [],
@@ -52,6 +56,16 @@ PRAGMA user_version=2;",
                 .query_map([id], |r| {
                     Ok(Node {
                         id: r.get(0)?,
+                        region: if demo {
+                            match r.get::<_, i64>(0)? {
+                                11 | 21 => Some("FI".into()),
+                                12 => Some("SE".into()),
+                                22 => Some("NL".into()),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        },
                         name: r.get(1)?,
                         description: r.get(2)?,
                     })
@@ -108,7 +122,7 @@ mod tests {
             let mut db = Connection::open(&file)?;
             let mut c = load(&mut db, true)?;
             assert_eq!(c.groups[0].matching("(центр)").len(), 1);
-            assert!(c.groups[1].matching("[").is_empty());
+            assert_eq!(c.groups[1].matching("[eu]").len(), 1);
             c.selected = Some(21);
             c.groups[1].pinned = true;
             c.groups[1].folded = true;
@@ -119,7 +133,7 @@ mod tests {
         let mut db = Connection::open(&file)?;
         let c = load(&mut db, true)?;
         assert!(c.expanded && c.groups[0].folded);
-        assert_eq!(c.groups[0].nodes[1].id, 21);
+        assert_eq!(c.groups[0].nodes.last().unwrap().id, 21);
         assert_eq!(c.selected_name().as_deref(), Some("Запад · Хельсинки"));
         db.execute("DELETE FROM nodes WHERE id=21", [])?;
         assert_eq!(load(&mut db, true)?.selected, None);

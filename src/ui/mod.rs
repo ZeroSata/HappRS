@@ -1,5 +1,6 @@
 use eframe::egui::*;
 
+mod flags;
 pub mod icons;
 pub mod theme;
 use theme::*;
@@ -10,6 +11,7 @@ pub struct Client<'a> {
     data: &'a mut Catalog,
     demo: bool,
     query: String,
+    labels: std::collections::HashMap<i64, flags::Label>,
     expanded: bool,
     page: usize,
     add: bool,
@@ -30,6 +32,7 @@ impl<'a> Client<'a> {
     pub fn new(data: &'a mut Catalog, demo: bool, job: &'a mut Job) -> Self {
         Self {
             expanded: data.expanded,
+            labels: Default::default(),
             data,
             demo,
             query: String::new(),
@@ -46,6 +49,7 @@ impl<'a> Client<'a> {
     fn draw(&mut self, ui: &mut Ui) {
         if let Some(message) = self.job.poll(self.data) {
             self.message = message;
+            self.labels.clear();
         }
         if self.job.busy() {
             ui.ctx()
@@ -57,6 +61,12 @@ impl<'a> Client<'a> {
             }
         } else if self.closing {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
+        if self.labels.is_empty() {
+            for n in self.data.groups.iter().flat_map(|g| &g.nodes) {
+                self.labels
+                    .insert(n.id, flags::Label::parse(&n.name, n.region.as_deref()));
+            }
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::from_gray(25)))
@@ -73,6 +83,7 @@ impl<'a> Client<'a> {
                     body.max.x = right.left();
                     session(
                         ui,
+                        self.data.selected.and_then(|id| self.labels.get(&id)),
                         right,
                         self.data
                             .selected_name()
@@ -399,13 +410,10 @@ impl Client<'_> {
                                             ACCENT,
                                         );
                                     }
-                                    p.circle_stroke(
-                                        rect.left_center() + vec2(23., 0.),
-                                        8.,
-                                        Stroke::new(1.5, if selected { ACCENT } else { MUTED }),
-                                    );
+                                    let label = &self.labels[&node.id];
+                                    label.paint(p, rect.left_center() + vec2(22., 0.), 20.);
                                     for (text, y, size, color) in [
-                                        (&node.name, 15., 14., Color32::WHITE),
+                                        (&label.text, 15., 14., Color32::WHITE),
                                         (&node.description, 33., 11., MUTED),
                                     ] {
                                         let mut job = text::LayoutJob::simple_singleline(
@@ -467,7 +475,7 @@ impl Client<'_> {
     }
 }
 
-fn session(ui: &mut Ui, r: Rect, name: &str) {
+fn session(ui: &mut Ui, label: Option<&flags::Label>, r: Rect, name: &str) {
     let p = ui.painter_at(r);
     p.rect_filled(r, 0, Color32::from_rgb(30, 31, 42));
     for i in 0..6 {
@@ -518,6 +526,9 @@ fn session(ui: &mut Ui, r: Rect, name: &str) {
         ),
         Label::new(RichText::new(name).size(16.).color(Color32::WHITE)).truncate(),
     );
+    if let Some(label) = label {
+        label.paint(&p, r.center_bottom() - vec2(0., 132.), 34.);
+    }
     let ping = Rect::from_center_size(r.center_bottom() - vec2(0., 40.), vec2(192., 32.));
     p.rect_filled(ping, 5, Color32::from_gray(54));
     p.text(
@@ -593,7 +604,7 @@ mod tests {
                     );
                 }
                 assert_eq!(client.data.selected, Some(21));
-                client.query = "[".into();
+                client.query = "[zz]".into();
                 assert!(
                     frame(&mut client, vec![])
                         .iter()

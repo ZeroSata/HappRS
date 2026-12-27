@@ -14,6 +14,7 @@ pub struct Group {
     pub nodes: Vec<Node>,
 }
 pub struct Node {
+    pub region: Option<String>,
     pub id: i64,
     pub name: String,
     pub description: String,
