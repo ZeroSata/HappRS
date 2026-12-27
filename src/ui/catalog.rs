@@ -94,11 +94,7 @@ impl Client<'_> {
                     .color(MUTED),
             );
         }
-        if self.job.busy() {
-            if ui.button("Отмена").clicked() {
-                self.job.cancel();
-            }
-        } else if !self.message.is_empty() {
+        if self.job.refreshing.is_none() && self.job.failed.is_none() && !self.message.is_empty() {
             ui.label(&self.message);
         }
         let q = self.query.trim().to_lowercase();
@@ -118,7 +114,17 @@ impl Client<'_> {
                     let mut fold = false;
                     let mut pin = false;
                     ui.push_id(g.id, |ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(width, 46.), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(
+                                width,
+                                if g.details.updated.is_some() && !g.folded {
+                                    36.
+                                } else {
+                                    46.
+                                },
+                            ),
+                            Sense::hover(),
+                        );
                         ui.painter().rect_filled(
                             r,
                             CornerRadius {
@@ -217,10 +223,29 @@ impl Client<'_> {
                                 ui.close();
                             }
                         });
-                        if let Some(info) = &g.details {
-                            ui.label(info);
+                        if self.job.refreshing == Some(g.id) && self.job.busy() {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Обновление");
+                                if ui.button("Отмена").clicked() {
+                                    self.job.cancel();
+                                }
+                            });
+                        }
+                        if let Some((id, error)) = &self.job.failed
+                            && *id == g.id
+                        {
+                            ui.colored_label(Color32::LIGHT_RED, error);
+                            if ui.button("Повторить").clicked() {
+                                self.message = self
+                                    .job
+                                    .start(Request::Refresh(g.id))
+                                    .err()
+                                    .unwrap_or_default();
+                            }
                         }
                         if !g.folded || !q.is_empty() {
+                            metadata::card(ui, &g.details, width);
                             let (list, _) = ui.allocate_exact_size(
                                 vec2(width, nodes.len() as f32 * 48.),
                                 Sense::hover(),

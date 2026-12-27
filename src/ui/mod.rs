@@ -1,4 +1,5 @@
 mod catalog;
+mod metadata;
 mod navigation;
 mod panel;
 #[cfg(test)]
@@ -57,7 +58,7 @@ impl<'a> Client<'a> {
     }
     fn draw(&mut self, ui: &mut Ui) {
         if let Some(message) = self.job.poll(self.data) {
-            self.message = message;
+            self.message = message.unwrap_or_else(|e| e);
             self.labels.clear();
         }
         if self.job.busy() {

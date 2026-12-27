@@ -67,7 +67,7 @@ fn encrypted_import_and_refresh() {
         remote: true,
     };
     let c = update(&mut db, request, &stop, protect, |_| {
-        Ok((line.clone(), String::new()))
+        Ok((line.clone(), Default::default()))
     })
     .unwrap();
     let blob: Vec<u8> = db
@@ -81,7 +81,7 @@ fn encrypted_import_and_refresh() {
         protect,
         |url| {
             assert_eq!(url, source);
-            Ok((line.replace("#first", "#second"), String::new()))
+            Ok((line.replace("#first", "#second"), Default::default()))
         },
     )
     .unwrap();

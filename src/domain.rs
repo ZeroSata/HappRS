@@ -1,3 +1,14 @@
+#[derive(Default, Debug, PartialEq)]
+pub struct Metadata {
+    pub updated: Option<String>,
+    pub used: Option<u64>,
+    pub limit: Option<u64>,
+    pub unlimited: bool,
+    pub expires: Option<i64>,
+    pub date: Option<String>,
+    pub hours: Option<u32>,
+    pub notice: Option<String>,
+}
 #[derive(Default)]
 pub struct Catalog {
     pub groups: Vec<Group>,
@@ -5,7 +16,7 @@ pub struct Catalog {
     pub expanded: bool,
 }
 pub struct Group {
-    pub details: Option<String>,
+    pub details: Metadata,
     pub remote: bool,
     pub id: i64,
     pub name: String,

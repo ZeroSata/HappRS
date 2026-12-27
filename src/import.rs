@@ -122,22 +122,36 @@ pub fn decode(body: String) -> Result<String, String> {
     .and_then(|b| String::from_utf8(b).ok())
     .ok_or_else(|| "Ожидается список ссылок или Base64".into())
 }
-pub fn usage(header: &str) -> String {
+pub fn usage(header: &str) -> crate::domain::Metadata {
     let fields: HashMap<_, _> = header
         .split(';')
         .filter_map(|s| s.trim().split_once('='))
+        .map(|(k, v)| (k.trim(), v.trim()))
         .collect();
-    let number = |key: &str| fields.get(key)?.trim().parse::<u64>().ok();
-    let bytes = |n: Option<u64>| n.map_or_else(|| "—".into(), |v| format!("{v} Б"));
-    let used = number("upload")
-        .zip(number("download"))
-        .and_then(|(a, b)| a.checked_add(b));
-    let total = match fields.get("total") {
-        Some(&"∞") => "∞".into(),
-        _ => bytes(number("total")),
+    let number = |key: &str| fields.get(key)?.parse::<u64>().ok();
+    crate::domain::Metadata {
+        used: number("upload")
+            .zip(number("download"))
+            .and_then(|(a, b)| a.checked_add(b)),
+        limit: number("total"),
+        unlimited: matches!(fields.get("total"), Some(&"∞") | Some(&"unlimited")),
+        expires: number("expire").and_then(|v| v.try_into().ok()),
+        ..Default::default()
+    }
+}
+pub fn announcement(value: &str) -> Option<String> {
+    let body = if let Some(b) = value.strip_prefix("base64:") {
+        String::from_utf8(BASE64_STANDARD.decode(b.trim()).ok()?).ok()?
+    } else {
+        value.to_string()
     };
-    let expiry = number("expire").map_or("—".into(), |n| n.to_string());
-    format!("{} / {total} · срок (Unix) {expiry}", bytes(used))
+    let text: String = body
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(512)
+        .collect();
+    (!text.is_empty()).then_some(text)
 }
 #[cfg(test)]
 mod tests {
@@ -147,7 +161,10 @@ mod tests {
         let err = entries("\nwrong-SECRET\n\nxyz").err().unwrap();
         assert!(err.ends_with("2, 4") && !err.contains("SECRET"));
         assert_eq!(decode(BASE64_STANDARD.encode("test")).unwrap(), "test");
-        assert!(usage("download=2; upload=3; total=0").starts_with("5 Б / 0 Б"));
-        assert!(usage("total=∞").starts_with("— / ∞"));
+        let meta = usage("download=2; upload=3; total=0");
+        assert_eq!((meta.used, meta.limit), (Some(5), Some(0)));
+        assert!(usage("total=∞").unlimited);
+        assert_eq!(usage("").used, None);
+        assert_eq!(announcement("base64:SGk=").as_deref(), Some("Hi"));
     }
 }

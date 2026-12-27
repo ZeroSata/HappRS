@@ -1,4 +1,7 @@
-use crate::{domain::Catalog, import, storage};
+use crate::{
+    domain::{Catalog, Metadata},
+    import, storage,
+};
 use rusqlite::{Connection, params};
 use std::{
     collections::HashMap,
@@ -18,7 +21,7 @@ pub enum Request {
 type Result<T> = std::result::Result<T, String>;
 const DB: &str = "Ошибка базы каталога";
 const NETWORK: &str = "Не удалось загрузить список. Проверьте адрес и сеть";
-pub fn fetch(address: &str) -> Result<(String, String)> {
+pub fn fetch(address: &str) -> Result<(String, Metadata)> {
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
@@ -29,13 +32,18 @@ pub fn fetch(address: &str) -> Result<(String, String)> {
     if response.status() != reqwest::StatusCode::OK {
         return Err(NETWORK.into());
     }
-    let usage = import::usage(
+    let mut usage = import::usage(
         response
             .headers()
             .get("subscription-userinfo")
-            .and_then(|v| v.to_str().ok())
+            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
             .unwrap_or(""),
     );
+    let header = |name: &str| std::str::from_utf8(response.headers().get(name)?.as_bytes()).ok();
+    usage.hours = header("profile-update-interval")
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0);
+    usage.notice = header("announce").and_then(import::announcement);
     let mut body = String::new();
     response
         .take(import::LIMIT as u64 + 1)
@@ -52,7 +60,7 @@ pub fn update(
     request: Request,
     cancel: &AtomicBool,
     protect: impl Fn(&[u8], bool) -> Result<Vec<u8>>,
-    get: impl FnOnce(&str) -> Result<(String, String)>,
+    get: impl FnOnce(&str) -> Result<(String, Metadata)>,
 ) -> Result<Catalog> {
     let mut previous = HashMap::new();
     let mut refresh = None;
@@ -98,7 +106,7 @@ pub fn update(
         }
     };
     let (body, info) = if let Some(body) = local {
-        (body, String::new())
+        (body, Metadata::default())
     } else {
         if address.len() > 8192
             || address.chars().any(char::is_control)
@@ -117,6 +125,11 @@ pub fn update(
     };
     let entries = import::entries(&body)?;
     let sealed = protect(format!("{address}\n{body}").as_bytes(), true)?;
+    let notice = info
+        .notice
+        .as_deref()
+        .map(|s| protect(s.as_bytes(), true))
+        .transpose()?;
     let tx = db.transaction().map_err(|_| DB)?;
     let id = if let Some((id, revision)) = refresh {
         if tx
@@ -139,8 +152,8 @@ pub fn update(
         tx.last_insert_rowid()
     };
     tx.execute(
-        "UPDATE sources SET details=strftime('%Y-%m-%d %H:%M UTC','now') || '  ' || ? WHERE id=?",
-        params![info, id],
+        "UPDATE sources SET updated=unixepoch(),details=NULL,used_bytes=?,quota=?,unlimited=?,expires=?,hours=?,notice=? WHERE id=?",
+ params![info.used.map(|n|n.to_string()),info.limit.map(|n|n.to_string()),info.unlimited,info.expires,info.hours,notice,id],
     )
     .map_err(|_| DB)?;
     tx.execute(
@@ -177,7 +190,7 @@ pub fn update(
         return Err("Операция отменена".into());
     }
     tx.commit().map_err(|_| DB)?;
-    storage::load(db, false).map_err(|_| DB.into())
+    storage::load_with(db, false, protect).map_err(|_| DB.into())
 }
 
 #[cfg(test)]
@@ -201,7 +214,7 @@ mod tests {
                 req,
                 &AtomicBool::new(stop),
                 |bytes, _| Ok(bytes.to_vec()),
-                |_| Ok((body, String::new())),
+                |_| Ok((body, Metadata::default())),
             )
         };
         let mut c = run(

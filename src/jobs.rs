@@ -12,6 +12,8 @@ use std::{
 };
 #[derive(Default)]
 pub struct Job {
+    pub refreshing: Option<i64>,
+    pub failed: Option<(i64, String)>,
     worker: Option<JoinHandle<Result<Catalog, String>>>,
     cancel: Arc<AtomicBool>,
 }
@@ -20,6 +22,11 @@ impl Job {
         if self.busy() {
             return Err("Дождитесь обновления".into());
         }
+        self.refreshing = match &req {
+            Request::Refresh(id) => Some(*id),
+            _ => None,
+        };
+        self.failed = None;
         self.cancel = Arc::default();
         let stop = self.cancel.clone();
         self.worker = Some(
@@ -46,7 +53,7 @@ impl Job {
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Release);
     }
-    pub fn poll(&mut self, data: &mut Catalog) -> Option<String> {
+    pub fn poll(&mut self, data: &mut Catalog) -> Option<Result<String, String>> {
         if !self.worker.as_ref()?.is_finished() {
             return None;
         }
@@ -55,8 +62,14 @@ impl Job {
             .take()?
             .join()
             .unwrap_or_else(|_| Err("Ошибка обновления".into()));
+        let source = self.refreshing.take();
         match result {
-            Err(e) => Some(e),
+            Err(e) => {
+                if let Some(id) = source {
+                    self.failed = Some((id, e.clone()));
+                }
+                Some(Err(e))
+            }
             Ok(mut new) => {
                 for g in &mut new.groups {
                     if let Some(old) = data.groups.iter().find(|old| old.id == g.id) {
@@ -72,14 +85,12 @@ impl Job {
                     new.selected = None;
                 }
                 *data = new;
-                Some(
-                    if removed {
-                        "Сервер удалён. Выберите другой"
-                    } else {
-                        "Каталог обновлён"
-                    }
-                    .into(),
-                )
+                Some(Ok(if removed {
+                    "Сервер удалён. Выберите другой"
+                } else {
+                    "Каталог обновлён"
+                }
+                .into()))
             }
         }
     }
