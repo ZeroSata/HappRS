@@ -14,7 +14,7 @@ cargo run --locked
 
 После сборки можно открыть `target\debug\happrs.exe` без сети и прав администратора. Сообщения запуска и закрытия идут в stderr. Установщика пока нет.
 
-[Проверки и структура](agent.md) · [Решения](docs/decisions/001-stack.md) · [План](plan.md)
+[Архитектура и стек](docs/decisions/001-stack.md) · [Импорт подписок](docs/decisions/002-import.md)
 
 ## Стенд P0
 

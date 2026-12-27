@@ -4,3 +4,14 @@
 *.log
 .env*
 /private/
+
+# Local agent instructions, research, plans and reports
+/agent.md
+/AGENTS.md
+/plan.md
+/spec.md
+/function.md
+/design.md
+/report.md
+/docs/comparison.md
+/docs/agents/
