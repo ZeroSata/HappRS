@@ -5,6 +5,8 @@ pub struct Catalog {
     pub expanded: bool,
 }
 pub struct Group {
+    pub details: Option<String>,
+    pub remote: bool,
     pub id: i64,
     pub name: String,
     pub pinned: bool,

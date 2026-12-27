@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod jobs;
 mod platform;
 mod ui;
 use happrs::diagnostics::{self, Failure};
@@ -16,13 +17,16 @@ fn launch() -> Result<(), Failure> {
     let mut db =
         rusqlite::Connection::open(platform::database(demo)?).map_err(|_| Failure::Storage)?;
     let mut catalog = storage::load(&mut db, demo).map_err(|_| Failure::Storage)?;
+    let mut job = jobs::Job::default();
+    let worker = &mut job;
     let state = &mut catalog;
     eframe::run_native(
         concat!("HappRS ", env!("CARGO_PKG_VERSION")),
         options,
-        Box::new(move |_| Ok(Box::new(ui::Client::new(state, demo)))),
+        Box::new(move |_| Ok(Box::new(ui::Client::new(state, demo, worker)))),
     )
     .map_err(|_| Failure::Window)?;
+    drop(job);
     storage::save(&mut db, &catalog).map_err(|_| Failure::Storage)
 }
 fn main() -> ExitCode {

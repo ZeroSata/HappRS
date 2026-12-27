@@ -3,7 +3,8 @@ use eframe::egui::*;
 const ACCENT: Color32 = Color32::from_rgb(124, 112, 250);
 const MUTED: Color32 = Color32::from_gray(170);
 
-use happrs::domain::Catalog;
+use crate::jobs::Job;
+use happrs::{domain::Catalog, subscriptions::Request};
 pub struct Client<'a> {
     data: &'a mut Catalog,
     demo: bool,
@@ -11,6 +12,12 @@ pub struct Client<'a> {
     expanded: bool,
     page: usize,
     add: bool,
+    closing: bool,
+    job: &'a mut Job,
+    remote: bool,
+    name: String,
+    input: String,
+    message: String,
 }
 
 impl eframe::App for Client<'_> {
@@ -19,7 +26,7 @@ impl eframe::App for Client<'_> {
     }
 }
 impl<'a> Client<'a> {
-    pub fn new(data: &'a mut Catalog, demo: bool) -> Self {
+    pub fn new(data: &'a mut Catalog, demo: bool, job: &'a mut Job) -> Self {
         Self {
             expanded: data.expanded,
             data,
@@ -27,9 +34,29 @@ impl<'a> Client<'a> {
             query: String::new(),
             page: 0,
             add: false,
+            closing: false,
+            job,
+            remote: true,
+            name: String::new(),
+            input: String::new(),
+            message: String::new(),
         }
     }
     fn draw(&mut self, ui: &mut Ui) {
+        if let Some(message) = self.job.poll(self.data) {
+            self.message = message;
+        }
+        if self.job.busy() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+            if ui.input(|i| i.viewport().close_requested()) {
+                self.job.cancel();
+                ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+                self.closing = true;
+            }
+        } else if self.closing {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::from_gray(25)))
             .show(ui, |ui| {
@@ -112,15 +139,70 @@ impl<'a> Client<'a> {
                 }
                 if self.add {
                     let modal = Modal::new(Id::unique("add")).show(ui.ctx(), |ui| {
-                        ui.set_width(340.);
+                        ui.set_width(460.);
                         ui.heading("Добавить конфигурацию");
-                        ui.label("Импорт подписок пока недоступен.");
+                        if self.demo {
+                            ui.label("Для импорта запустите приложение без --demo.");
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(&mut self.remote, true, "Подписка");
+                                ui.selectable_value(&mut self.remote, false, "Конфигурации");
+                            });
+                            ui.label("Название группы");
+                            ui.add(
+                                TextEdit::singleline(&mut self.name)
+                                    .desired_width(f32::INFINITY)
+                                    .char_limit(100),
+                            );
+                            ui.label(if self.remote {
+                                "URL подписки HTTPS"
+                            } else {
+                                "VLESS TCP/REALITY, одна ссылка на строку"
+                            });
+                            let edit = if self.remote {
+                                TextEdit::singleline(&mut self.input)
+                            } else {
+                                TextEdit::multiline(&mut self.input).desired_rows(6)
+                            };
+                            ScrollArea::vertical().max_height(145.).show(ui, |ui| {
+                                ui.add(
+                                    edit.desired_width(f32::INFINITY)
+                                        .char_limit(happrs::import::LIMIT)
+                                        .password(true),
+                                );
+                            });
+                            if ui
+                                .add_enabled(
+                                    !self.job.busy()
+                                        && !self.name.trim().is_empty()
+                                        && !self.input.trim().is_empty(),
+                                    Button::new("Добавить").fill(ACCENT),
+                                )
+                                .clicked()
+                            {
+                                self.message = self
+                                    .job
+                                    .start(Request::Add {
+                                        name: std::mem::take(&mut self.name),
+                                        input: std::mem::take(&mut self.input),
+                                        remote: self.remote,
+                                    })
+                                    .err()
+                                    .unwrap_or_default();
+                                self.page = 0;
+                                self.query.clear();
+                                ui.close();
+                            }
+                        }
+
                         if ui.button("Закрыть").clicked() {
                             ui.close();
                         }
                     });
                     if modal.should_close() {
                         self.add = false;
+                        self.input.clear();
+                        self.name.clear();
                     }
                 }
             });
@@ -199,6 +281,17 @@ impl Client<'_> {
         if self.demo {
             ui.colored_label(Color32::LIGHT_BLUE, "Демонстрационный каталог");
         }
+        if self.job.busy() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Обновление");
+                if ui.button("Отмена").clicked() {
+                    self.job.cancel();
+                }
+            });
+        } else if !self.message.is_empty() {
+            ui.label(&self.message);
+        }
         if !self.data.groups.is_empty() {
             ui.horizontal(|ui| {
                 ui.add_sized(
@@ -258,6 +351,20 @@ impl Client<'_> {
                                             .clicked();
                                     });
                                 });
+                            if let Some(details) = &group.details {
+                                ui.add(Label::new(RichText::new(details).small()).wrap());
+                            }
+                            if group.remote
+                                && ui
+                                    .add_enabled(!self.job.busy(), Button::new("Обновить"))
+                                    .clicked()
+                            {
+                                self.message = self
+                                    .job
+                                    .start(Request::Refresh(group.id))
+                                    .err()
+                                    .unwrap_or_default();
+                            }
                             if !group.folded || !q.is_empty() {
                                 for node in nodes {
                                     let selected = self.data.selected == Some(node.id);
@@ -422,7 +529,8 @@ mod tests {
         for scale in [1., 1.5] {
             let mut db = rusqlite::Connection::open_in_memory().unwrap();
             let mut data = happrs::storage::load(&mut db, true).unwrap();
-            let mut client = Client::new(&mut data, true);
+            let mut job = Job::default();
+            let mut client = Client::new(&mut data, true, &mut job);
             let ctx = Context::default();
             let frame = |app: &mut Client, events| {
                 let mut input = RawInput {

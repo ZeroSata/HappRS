@@ -3,7 +3,8 @@ use rusqlite::{Connection, Result, params};
 
 pub fn load(db: &mut Connection, demo: bool) -> Result<Catalog> {
     let tx = db.transaction()?;
-    match tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
+    let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+    match version {
         0 => {
             tx.execute_batch("CREATE TABLE sources(id INTEGER PRIMARY KEY,name TEXT NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,folded INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE nodes(id INTEGER PRIMARY KEY,source INTEGER NOT NULL REFERENCES sources(id),name TEXT NOT NULL,description TEXT NOT NULL,position INTEGER NOT NULL);
@@ -16,8 +17,19 @@ pub fn load(db: &mut Connection, demo: bool) -> Result<Catalog> {
  INSERT INTO nodes VALUES(11,1,'Хельсинки','Демонстрация',1),(12,1,'Стокгольм (центр)','Демонстрация',2),(21,2,'Хельсинки','Демонстрация',1),(22,2,'Амстердам • очень длинное название для проверки масштаба','Демонстрация',2);")?;
             }
         }
-        1 => (),
+        1 | 2 => (),
         _ => return Err(rusqlite::Error::InvalidQuery),
+    }
+    if version < 2 {
+        tx.execute_batch(
+            "ALTER TABLE sources ADD COLUMN details TEXT;
+ALTER TABLE sources ADD COLUMN remote INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sources ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE secrets(source INTEGER PRIMARY KEY REFERENCES sources(id),payload BLOB NOT NULL);
+CREATE TABLE sequence(next INTEGER NOT NULL);
+INSERT INTO sequence SELECT coalesce(max(id),0)+1 FROM nodes;
+PRAGMA user_version=2;",
+        )?;
     }
     let (selected, expanded) = tx.query_row(
         "SELECT selected,expanded FROM preferences WHERE id=1",
@@ -30,7 +42,7 @@ pub fn load(db: &mut Connection, demo: bool) -> Result<Catalog> {
         ..Default::default()
     };
     {
-        let mut groups = tx.prepare("SELECT id,name,pinned,folded FROM sources")?;
+        let mut groups = tx.prepare("SELECT id,name,pinned,folded,details,remote FROM sources")?;
         let mut nodes = tx
             .prepare("SELECT id,name,description FROM nodes WHERE source=? ORDER BY position,id")?;
         let mut rows = groups.query([])?;
@@ -51,6 +63,8 @@ pub fn load(db: &mut Connection, demo: bool) -> Result<Catalog> {
                 pinned: row.get(2)?,
                 folded: row.get(3)?,
                 nodes: entries,
+                details: row.get(4)?,
+                remote: row.get(5)?,
             });
         }
     }
@@ -65,7 +79,7 @@ pub fn load(db: &mut Connection, demo: bool) -> Result<Catalog> {
 pub fn save(db: &mut Connection, catalog: &Catalog) -> Result<()> {
     let tx = db.transaction()?;
     tx.execute(
-        "UPDATE preferences SET selected=?,expanded=? WHERE id=1",
+        "UPDATE preferences SET selected=(SELECT id FROM nodes WHERE id=?),expanded=? WHERE id=1",
         params![catalog.selected, catalog.expanded],
     )?;
     {
@@ -117,7 +131,7 @@ mod tests {
     fn empty_and_future_schema() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         assert!(load(&mut db, false)?.groups.is_empty());
-        db.execute_batch("PRAGMA user_version=2;")?;
+        db.execute_batch("PRAGMA user_version=3;")?;
         assert!(load(&mut db, false).is_err());
         Ok(())
     }
