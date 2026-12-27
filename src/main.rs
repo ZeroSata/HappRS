@@ -7,7 +7,18 @@ use happrs::storage;
 use std::process::ExitCode;
 
 fn launch() -> Result<(), Failure> {
+    let renderer = if std::env::args_os().any(|a| a == "--wgpu") {
+        #[cfg(feature = "vm-renderer")]
+        {
+            eframe::Renderer::Wgpu
+        }
+        #[cfg(not(feature = "vm-renderer"))]
+        return Err(Failure::Renderer);
+    } else {
+        eframe::Renderer::Glow
+    };
     let options = eframe::NativeOptions {
+        renderer,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(ui::icons::logo())
             .with_inner_size([1002., 726.])
@@ -44,6 +55,8 @@ fn main() -> ExitCode {
     }
     match diagnostics::run(&mut std::io::stderr(), launch) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
+        Err(Failure::Window) => ExitCode::from(2),
+        Err(Failure::Storage) => ExitCode::from(3),
+        Err(Failure::Renderer) => ExitCode::from(4),
     }
 }

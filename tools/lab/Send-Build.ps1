@@ -3,6 +3,7 @@ param(
     [string]$Lab = 'D:\HappRS-Lab',
     [switch]$PackageOnly,
     [switch]$Release,
+    [switch]$VmBuild,
     [System.Management.Automation.PSCredential]$GuestCredential
 )
 $ErrorActionPreference = 'Stop'
@@ -26,7 +27,18 @@ try {
     $target = Join-Path $root 'target'
     $options = @('build','--locked','--bin','happrs','--target-dir',$target)
     if ($Release) { $options += '--release' }
-    cargo @options
+    $result.VmBuild = [bool]$VmBuild
+    $out = $target
+    if ($VmBuild) {
+        $triple = 'x86_64-pc-windows-msvc'
+        $out = Join-Path $target $triple
+        $options += @('--features','vm-renderer','--target',$triple)
+        $previousFlags = $env:RUSTFLAGS
+        try {
+            $env:RUSTFLAGS = "$previousFlags -C target-feature=+crt-static"
+            cargo @options
+        } finally { $env:RUSTFLAGS = $previousFlags }
+    } else { cargo @options }
     if ($LASTEXITCODE) { throw 'Cargo build failed' }
     $head = git rev-parse HEAD
     $dirty = git status --porcelain
@@ -36,7 +48,7 @@ try {
     $tag = "$($commit.Substring(0,12))-$profile-$run"
     $package = New-Item -ItemType Directory -Path (Join-Path $Lab "Builds\$tag")
     $result.Package = $package.FullName
-    $binary = Join-Path $target "$profile\happrs.exe"
+    $binary = Join-Path $out "$profile\happrs.exe"
     $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
     $result.SHA256 = $hash
     Copy-Item -LiteralPath $binary, 'assets\LICENSE-circle-flags', 'assets\LICENSE-lucide', "$PSScriptRoot\Test-Guest.ps1" -Destination $package.FullName

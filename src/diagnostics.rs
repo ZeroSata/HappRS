@@ -3,6 +3,7 @@ use std::{fmt, io::Write};
 #[derive(Debug, Clone, Copy)]
 pub enum Failure {
     Window,
+    Renderer,
     Storage,
 }
 impl fmt::Display for Failure {
@@ -11,8 +12,9 @@ impl fmt::Display for Failure {
             Self::Storage => {
                 f.write_str("Ошибка каталога. Проверьте права на папку данных и версию базы.")
             }
+            Self::Renderer => f.write_str("Для --wgpu нужна сборка с функцией vm-renderer."),
             Self::Window => {
-                f.write_str("Не удалось открыть окно. Проверьте драйвер OpenGL и повторите запуск.")
+                f.write_str("Не удалось открыть окно. Проверьте поддержку OpenGL или DirectX 12 и повторите запуск.")
             }
         }
     }
