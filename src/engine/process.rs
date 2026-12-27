@@ -53,10 +53,11 @@ impl ProcessEngine {
     }
 }
 impl Engine for ProcessEngine {
-    fn launch(&mut self, _attempt: Attempt) -> Result<(), Error> {
+    fn launch(&mut self, attempt: Attempt) -> Result<(), Error> {
         if self.running.is_some() {
             return Err(Error::Busy);
         }
+        let _config = super::config::ValidatedConfig::synthetic(attempt).map_err(Error::Config)?;
         if !self.binary.is_absolute() {
             return Err(Error::Spawn);
         }

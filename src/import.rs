@@ -9,11 +9,11 @@ pub struct Entry {
     pub name: String,
 }
 
-fn parse(line: &str) -> Option<Entry> {
+pub(crate) fn parse_uri(line: &str) -> Option<Url> {
     if line.len() > 8192 || line.chars().any(char::is_control) {
         return None;
     }
-    let mut u = Url::parse(line).ok()?;
+    let u = Url::parse(line).ok()?;
     if u.scheme() != "vless"
         || u.host_str()?.is_empty()
         || u.port()? == 0
@@ -52,6 +52,11 @@ fn parse(line: &str) -> Option<Entry> {
     {
         return None;
     }
+    Some(u)
+}
+
+fn parse(line: &str) -> Option<Entry> {
+    let mut u = parse_uri(line)?;
     let name = percent_decode_str(u.fragment().unwrap_or(""))
         .decode_utf8()
         .ok()?;

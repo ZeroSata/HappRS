@@ -7,6 +7,7 @@ edition = "2024"
 vm-renderer = ["eframe/wgpu_no_default_features", "dep:wgpu"]
 
 [dependencies]
+zeroize = "1.9.2"
 wgpu = { version = "30.0.2", optional = true, default-features = false, features = ["dx12", "std", "wgsl"] }
 process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop", "process-group"] }
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "clipboard", "x11"] }
