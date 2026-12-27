@@ -9,6 +9,7 @@ use std::process::ExitCode;
 fn launch() -> Result<(), Failure> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_icon(ui::icons::logo())
             .with_inner_size([1002., 726.])
             .with_min_inner_size([740., 470.]),
         ..Default::default()
@@ -23,7 +24,10 @@ fn launch() -> Result<(), Failure> {
     eframe::run_native(
         concat!("HappRS ", env!("CARGO_PKG_VERSION")),
         options,
-        Box::new(move |_| Ok(Box::new(ui::Client::new(state, demo, worker)))),
+        Box::new(move |cc| {
+            ui::theme::install(&cc.egui_ctx);
+            Ok(Box::new(ui::Client::new(state, demo, worker)))
+        }),
     )
     .map_err(|_| Failure::Window)?;
     drop(job);

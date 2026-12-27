@@ -1,7 +1,8 @@
 use eframe::egui::*;
 
-const ACCENT: Color32 = Color32::from_rgb(124, 112, 250);
-const MUTED: Color32 = Color32::from_gray(170);
+pub mod icons;
+pub mod theme;
+use theme::*;
 
 use crate::jobs::Job;
 use happrs::{domain::Catalog, subscriptions::Request};
@@ -212,13 +213,20 @@ impl Client<'_> {
     fn navigation(&mut self, ui: &mut Ui, r: Rect) {
         ui.painter().rect_filled(r, 0, Color32::from_gray(30));
         let items = [
-            (if self.expanded { "←" } else { "→" }, "Меню"),
-            ("+", "Добавить"),
-            ("◎", "Серверы"),
-            ("⚙", "Настройки"),
-            ("∿", "Статистика"),
-            ("<>", "Логи"),
-            ("ⓘ", "О программе"),
+            (
+                if self.expanded {
+                    "arrow-left"
+                } else {
+                    "arrow-right"
+                },
+                "Меню",
+            ),
+            ("square-plus", "Добавить"),
+            ("globe", "Серверы"),
+            ("settings", "Настройки"),
+            ("activity", "Статистика"),
+            ("terminal", "Логи"),
+            ("info", "О программе"),
         ];
         for (i, (icon, title)) in items.into_iter().enumerate() {
             let y = if i == 6 {
@@ -242,7 +250,9 @@ impl Client<'_> {
                     ACCENT,
                 );
             }
-            p.text(
+            icons::icon(
+                p,
+                icon,
                 pos2(
                     if self.expanded {
                         r.left() + 26.
@@ -251,9 +261,7 @@ impl Client<'_> {
                     },
                     rect.center().y,
                 ),
-                Align2::CENTER_CENTER,
-                icon,
-                FontId::proportional(20.),
+                21.,
                 Color32::WHITE,
             );
             if self.expanded {
@@ -532,6 +540,7 @@ mod tests {
             let mut job = Job::default();
             let mut client = Client::new(&mut data, true, &mut job);
             let ctx = Context::default();
+            theme::install(&ctx);
             let frame = |app: &mut Client, events| {
                 let mut input = RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1002., 726.))),
