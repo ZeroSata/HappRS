@@ -35,6 +35,13 @@ fn launch() -> Result<(), Failure> {
     storage::save(&mut db, &catalog).map_err(|_| Failure::Storage)
 }
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["--demo", "--mock-core"]) {
+        return if happrs::engine::mock::child().is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     match diagnostics::run(&mut std::io::stderr(), launch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,

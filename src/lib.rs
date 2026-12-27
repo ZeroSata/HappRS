@@ -2,6 +2,7 @@
 pub mod diagnostics;
 pub mod domain;
 pub mod edit;
+pub mod engine;
 pub mod import;
 pub mod session;
 pub mod storage;
