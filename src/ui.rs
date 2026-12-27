@@ -3,15 +3,33 @@ use eframe::egui::*;
 const ACCENT: Color32 = Color32::from_rgb(124, 112, 250);
 const MUTED: Color32 = Color32::from_gray(170);
 
-#[derive(Default)]
-pub struct Client {
+use happrs::domain::Catalog;
+pub struct Client<'a> {
+    data: &'a mut Catalog,
+    demo: bool,
+    query: String,
     expanded: bool,
     page: usize,
     add: bool,
 }
 
-impl eframe::App for Client {
+impl eframe::App for Client<'_> {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+impl<'a> Client<'a> {
+    pub fn new(data: &'a mut Catalog, demo: bool) -> Self {
+        Self {
+            expanded: data.expanded,
+            data,
+            demo,
+            query: String::new(),
+            page: 0,
+            add: false,
+        }
+    }
+    fn draw(&mut self, ui: &mut Ui) {
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::from_gray(25)))
             .show(ui, |ui| {
@@ -25,7 +43,14 @@ impl eframe::App for Client {
                     let mut right = body;
                     right.min.x = body.center().x;
                     body.max.x = right.left();
-                    session(ui, right, "Сервер не выбран");
+                    session(
+                        ui,
+                        right,
+                        self.data
+                            .selected_name()
+                            .as_deref()
+                            .unwrap_or("Сервер не выбран"),
+                    );
                 }
                 let mut content = ui.new_child(UiBuilder::new().max_rect(body.shrink(24.)));
                 content.heading(
@@ -39,12 +64,50 @@ impl eframe::App for Client {
                 content.add_space(16.);
                 match self.page {
                     0 => self.catalog(&mut content),
+                    1 => {
+                        if content
+                            .checkbox(&mut self.expanded, "Раскрывать меню")
+                            .changed()
+                        {
+                            self.data.expanded = self.expanded;
+                        }
+                    }
+                    2 => {
+                        ScrollArea::vertical().show(&mut content, |ui| {
+                            for (title, labels) in [
+                                ("Сеанс", ["Начало", "Длительность"]),
+                                ("Скорость через прокси", ["Загрузка", "Выгрузка"]),
+                                ("Объём через прокси", ["Получено", "Отправлено"]),
+                                ("Прямой объём", ["Получено", "Отправлено"]),
+                            ] {
+                                ui.strong(title);
+                                Frame::group(ui.style()).show(ui, |ui| {
+                                    for label in labels {
+                                        ui.horizontal(|ui| {
+                                            ui.label(label);
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.weak("Нет данных");
+                                                },
+                                            );
+                                        });
+                                    }
+                                });
+                                ui.add_space(12.);
+                            }
+                        });
+                    }
+                    3 => {
+                        content.label("Журнал приложения");
+                        content.monospace(happrs::diagnostics::START);
+                    }
                     4 => {
                         content.label(concat!("HappRS ", env!("CARGO_PKG_VERSION")));
                         content.label("Локальный каталог • сетевое ядро не подключено");
                     }
                     _ => {
-                        content.label("Раздел в разработке");
+                        self.page = 0;
                     }
                 }
                 if self.add {
@@ -63,7 +126,7 @@ impl eframe::App for Client {
             });
     }
 }
-impl Client {
+impl Client<'_> {
     fn navigation(&mut self, ui: &mut Ui, r: Rect) {
         ui.painter().rect_filled(r, 0, Color32::from_gray(30));
         let items = [
@@ -122,7 +185,10 @@ impl Client {
             }
             if response.clicked() {
                 match i {
-                    0 => self.expanded = !self.expanded,
+                    0 => {
+                        self.expanded = !self.expanded;
+                        self.data.expanded = self.expanded;
+                    }
                     1 => self.add = true,
                     _ => self.page = i - 2,
                 }
@@ -130,6 +196,145 @@ impl Client {
         }
     }
     fn catalog(&mut self, ui: &mut Ui) {
+        if self.demo {
+            ui.colored_label(Color32::LIGHT_BLUE, "Демонстрационный каталог");
+        }
+        if !self.data.groups.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [ui.available_width() - 40., 34.],
+                    TextEdit::singleline(&mut self.query)
+                        .hint_text("Поиск серверов")
+                        .desired_width(0.),
+                );
+                if ui.button("×").on_hover_text("Очистить поиск").clicked() {
+                    self.query.clear();
+                }
+            });
+            ui.add_space(10.);
+            let q = self.query.trim().to_lowercase();
+            let mut found = false;
+            let mut reorder = false;
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for group in &mut self.data.groups {
+                        let nodes = group.matching(&q);
+                        if nodes.is_empty() && !q.is_empty() {
+                            continue;
+                        }
+                        found = true;
+                        let mut fold = false;
+                        let mut pin = false;
+                        ui.push_id(group.id, |ui| {
+                            Frame::NONE
+                                .fill(Color32::from_gray(53))
+                                .inner_margin(6)
+                                .corner_radius(5)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let arrow = if group.folded && q.is_empty() {
+                                            "▸"
+                                        } else {
+                                            "▾"
+                                        };
+                                        fold = ui
+                                            .add_enabled(
+                                                q.is_empty(),
+                                                Button::new(format!("{arrow}  {}", group.name))
+                                                    .truncate()
+                                                    .min_size(vec2(
+                                                        ui.available_width() - 98.,
+                                                        28.,
+                                                    )),
+                                            )
+                                            .clicked();
+                                        pin = ui
+                                            .button(if group.pinned {
+                                                "Открепить"
+                                            } else {
+                                                "Закрепить"
+                                            })
+                                            .clicked();
+                                    });
+                                });
+                            if !group.folded || !q.is_empty() {
+                                for node in nodes {
+                                    let selected = self.data.selected == Some(node.id);
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        vec2(ui.available_width(), 48.),
+                                        Sense::click(),
+                                    );
+                                    let p = ui.painter();
+                                    p.rect_filled(
+                                        rect,
+                                        3,
+                                        Color32::from_gray(if selected {
+                                            69
+                                        } else if response.hovered() || response.has_focus() {
+                                            54
+                                        } else {
+                                            38
+                                        }),
+                                    );
+                                    if selected {
+                                        p.rect_filled(
+                                            Rect::from_min_size(rect.min, vec2(4., 48.)),
+                                            2,
+                                            ACCENT,
+                                        );
+                                    }
+                                    p.circle_stroke(
+                                        rect.left_center() + vec2(23., 0.),
+                                        8.,
+                                        Stroke::new(1.5, if selected { ACCENT } else { MUTED }),
+                                    );
+                                    for (text, y, size, color) in [
+                                        (&node.name, 15., 14., Color32::WHITE),
+                                        (&node.description, 33., 11., MUTED),
+                                    ] {
+                                        let mut job = text::LayoutJob::simple_singleline(
+                                            text.clone(),
+                                            FontId::proportional(size),
+                                            color,
+                                        );
+                                        job.wrap.max_width = rect.width() - 52.;
+                                        job.wrap.max_rows = 1;
+                                        job.wrap.break_anywhere = true;
+                                        let galley = ui.fonts_mut(|f| f.layout_job(job));
+                                        p.galley(
+                                            rect.min + vec2(42., y - galley.size().y / 2.),
+                                            galley,
+                                            color,
+                                        );
+                                    }
+                                    if response.on_hover_text(&node.name).clicked() {
+                                        self.data.selected = Some(node.id);
+                                    }
+                                }
+                            }
+                        });
+                        if fold {
+                            group.folded = !group.folded;
+                        }
+                        if pin {
+                            group.pinned = !group.pinned;
+                            reorder = true;
+                        }
+                        ui.add_space(10.);
+                    }
+                    if !found {
+                        ui.label("Ничего не найдено");
+                        if ui.button("Очистить поиск").clicked() {
+                            self.query.clear();
+                        }
+                    }
+                });
+            if reorder {
+                self.data.sort();
+            }
+            return;
+        }
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.32);
             ui.heading("Пока нет серверов");
@@ -207,4 +412,79 @@ fn session(ui: &mut Ui, r: Rect, name: &str) {
         FontId::proportional(13.),
         MUTED,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_at_both_scales() {
+        for scale in [1., 1.5] {
+            let mut db = rusqlite::Connection::open_in_memory().unwrap();
+            let mut data = happrs::storage::load(&mut db, true).unwrap();
+            let mut client = Client::new(&mut data, true);
+            let ctx = Context::default();
+            let frame = |app: &mut Client, events| {
+                let mut input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1002., 726.))),
+                    events,
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+                output.textures_delta.clear();
+                assert_eq!(output.pixels_per_point, scale);
+                output
+                    .shapes
+                    .into_iter()
+                    .filter_map(|s| match s.shape {
+                        Shape::Text(t) => {
+                            Some((t.galley.text().to_owned(), t.pos, t.galley.size()))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for expanded in [false, true] {
+                client.expanded = expanded;
+                let _ = frame(&mut client, vec![]);
+                let labels = frame(&mut client, vec![]);
+                let rows: Vec<_> = labels.iter().filter(|(s, _, _)| s == "Хельсинки").collect();
+                assert_eq!(rows.len(), 2, "{labels:?}");
+                let (_, p, size) = labels
+                    .iter()
+                    .find(|(s, _, _)| s.starts_with("Амстердам"))
+                    .unwrap();
+                assert!(p.x + size.x < if expanded { 583. } else { 535. });
+                let pos = rows[1].1 + vec2(4., 6.);
+                for pressed in [true, false] {
+                    frame(
+                        &mut client,
+                        vec![
+                            Event::PointerMoved(pos),
+                            Event::PointerButton {
+                                pos,
+                                button: PointerButton::Primary,
+                                pressed,
+                                modifiers: Modifiers::NONE,
+                            },
+                        ],
+                    );
+                }
+                assert_eq!(client.data.selected, Some(21));
+                client.query = "[".into();
+                assert!(
+                    frame(&mut client, vec![])
+                        .iter()
+                        .any(|(s, _, _)| s == "Очистить поиск")
+                );
+                client.query.clear();
+                assert_eq!(client.data.selected, Some(21));
+            }
+        }
+    }
 }

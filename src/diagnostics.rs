@@ -3,10 +3,14 @@ use std::{fmt, io::Write};
 #[derive(Debug, Clone, Copy)]
 pub enum Failure {
     Window,
+    Storage,
 }
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Storage => {
+                f.write_str("Ошибка каталога. Проверьте права на папку данных и версию базы.")
+            }
             Self::Window => {
                 f.write_str("Не удалось открыть окно. Проверьте драйвер OpenGL и повторите запуск.")
             }
@@ -15,11 +19,12 @@ impl fmt::Display for Failure {
 }
 impl std::error::Error for Failure {}
 
+pub const START: &str = "HappRS: запуск";
 pub fn run(
     output: &mut impl Write,
     launch: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<(), Failure> {
-    let _ = writeln!(output, "HappRS: запуск");
+    let _ = writeln!(output, "{START}");
     let result = launch();
     match result {
         Ok(()) => {
