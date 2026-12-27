@@ -1,0 +1,329 @@
+use super::*;
+
+impl Client<'_> {
+    fn search(&mut self, ui: &mut Ui) {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
+        let field = Rect::from_min_max(r.min, r.max - vec2(68., 0.));
+        let p = ui.painter().clone();
+        p.rect_filled(field, 5, Color32::from_gray(35));
+        p.rect_stroke(
+            field,
+            5,
+            Stroke::new(1., Color32::from_gray(69)),
+            StrokeKind::Inside,
+        );
+        let area = Rect::from_min_max(field.min + vec2(12., 0.), field.max - vec2(36., 0.));
+        let edit = ui.place(
+            area,
+            TextEdit::singleline(&mut self.query)
+                .id(Id::unique("search"))
+                .frame(Frame::NONE)
+                .align(Align2::LEFT_CENTER)
+                .desired_width(area.width())
+                .hint_text("Поиск серверов"),
+        );
+        if edit.has_focus() {
+            p.line_segment(
+                [
+                    field.left_bottom() + vec2(3., -1.),
+                    field.right_bottom() - vec2(3., 1.),
+                ],
+                Stroke::new(2., ACCENT),
+            );
+        }
+        let end = field.right_center() - vec2(18., 0.);
+        if self.query.is_empty() {
+            icons::icon(&p, "search", end, 18., MUTED);
+        } else if tool(ui, end, "x", "Очистить поиск", true, false).clicked() {
+            self.query.clear();
+            edit.request_focus();
+        }
+        tool(
+            ui,
+            r.right_center() - vec2(47., 0.),
+            "gauge",
+            "Пинг всех пока недоступен",
+            false,
+            false,
+        );
+        let menu = tool(
+            ui,
+            r.right_center() - vec2(14., 0.),
+            "ellipsis",
+            "Действия каталога",
+            true,
+            false,
+        );
+        Popup::menu(&menu).show(|ui| {
+            if ui.button("Добавить конфигурацию").clicked() {
+                self.add = true;
+                ui.close();
+            }
+            for (value, caption) in [(true, "Свернуть все"), (false, "Раскрыть все")]
+            {
+                if ui.button(caption).clicked() {
+                    for g in &mut self.data.groups {
+                        g.folded = value;
+                    }
+                    ui.close();
+                }
+            }
+        });
+    }
+    pub(super) fn catalog(&mut self, ui: &mut Ui) {
+        if self.data.groups.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.32);
+                ui.heading("Пока нет серверов");
+                ui.add_space(12.);
+                if ui
+                    .add_sized([158., 36.], Button::new("Добавить").fill(ACCENT))
+                    .clicked()
+                {
+                    self.add = true;
+                }
+            });
+            return;
+        }
+        self.search(ui);
+        ui.add_space(8.);
+        if self.demo {
+            ui.label(
+                RichText::new("Демонстрационный каталог")
+                    .size(12.)
+                    .color(MUTED),
+            );
+        }
+        if self.job.busy() {
+            if ui.button("Отмена").clicked() {
+                self.job.cancel();
+            }
+        } else if !self.message.is_empty() {
+            ui.label(&self.message);
+        }
+        let q = self.query.trim().to_lowercase();
+        let mut found = false;
+        let mut reorder = false;
+        let width = ui.available_width() - 8.;
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
+                for g in &mut self.data.groups {
+                    let nodes = g.matching(&q);
+                    if !q.is_empty() && nodes.is_empty() {
+                        continue;
+                    }
+                    found = true;
+                    let mut fold = false;
+                    let mut pin = false;
+                    ui.push_id(g.id, |ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(width, 46.), Sense::hover());
+                        ui.painter().rect_filled(
+                            r,
+                            CornerRadius {
+                                nw: 6,
+                                ne: 6,
+                                sw: 0,
+                                se: 0,
+                            },
+                            Color32::from_gray(53),
+                        );
+                        let c = r.left_center();
+                        let right = r.right_center() - vec2(18., 0.);
+                        let can_fold = q.is_empty();
+                        let hit = ui
+                            .interact(
+                                Rect::from_min_max(r.min, r.max - vec2(128., 0.)),
+                                ui.scope_id().with("fold"),
+                                if can_fold {
+                                    Sense::click()
+                                } else {
+                                    Sense::hover()
+                                },
+                            )
+                            .on_hover_text(&g.name);
+                        fold = hit.clicked();
+                        icons::icon(
+                            ui.painter(),
+                            if g.folded && can_fold {
+                                "chevron-right"
+                            } else {
+                                "chevron-down"
+                            },
+                            c + vec2(17., 0.),
+                            17.,
+                            MUTED,
+                        );
+                        let title = line(ui, &g.name, width - 164., semibold(14.), Color32::WHITE);
+                        ui.painter().galley(
+                            c + vec2(33., -title.size().y / 2.),
+                            title,
+                            Color32::WHITE,
+                        );
+                        pin = tool(
+                            ui,
+                            right - vec2(90., 0.),
+                            if g.pinned { "pin-off" } else { "pin" },
+                            if g.pinned {
+                                "Открепить"
+                            } else {
+                                "Закрепить"
+                            },
+                            true,
+                            g.pinned,
+                        )
+                        .clicked();
+                        if tool(
+                            ui,
+                            right - vec2(60., 0.),
+                            "refresh-cw",
+                            if g.remote {
+                                "Обновить"
+                            } else {
+                                "Локальная группа"
+                            },
+                            g.remote && !self.job.busy(),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.message = self
+                                .job
+                                .start(Request::Refresh(g.id))
+                                .err()
+                                .unwrap_or_default();
+                        }
+                        tool(
+                            ui,
+                            right - vec2(30., 0.),
+                            "gauge",
+                            "Пинг группы пока недоступен",
+                            false,
+                            false,
+                        );
+                        let menu = tool(ui, right, "ellipsis", "Меню группы", true, false);
+                        Popup::menu(&menu).show(|ui| {
+                            ui.strong(&g.name);
+                            if ui
+                                .button(if g.pinned {
+                                    "Открепить"
+                                } else {
+                                    "Закрепить"
+                                })
+                                .clicked()
+                            {
+                                pin = true;
+                                ui.close();
+                            }
+                        });
+                        if let Some(info) = &g.details {
+                            ui.label(info);
+                        }
+                        if !g.folded || !q.is_empty() {
+                            let (list, _) = ui.allocate_exact_size(
+                                vec2(width, nodes.len() as f32 * 48.),
+                                Sense::hover(),
+                            );
+                            let index = |y: f32| ((y - list.top()) / 48.).max(0.) as usize;
+                            let first = index(ui.clip_rect().top());
+                            let end = index(ui.clip_rect().bottom()) + 1;
+                            for (i, node) in nodes.iter().enumerate().take(end).skip(first) {
+                                let rect = Rect::from_min_size(
+                                    list.min + vec2(0., 48. * i as f32),
+                                    vec2(width, 48.),
+                                );
+                                let response = ui.interact(
+                                    rect,
+                                    ui.scope_id().with(("node", node.id)),
+                                    Sense::click(),
+                                );
+                                let selected = self.data.selected == Some(node.id);
+                                let p = ui.painter();
+                                p.rect_filled(
+                                    rect,
+                                    0,
+                                    Color32::from_gray(if selected {
+                                        69
+                                    } else if response.is_pointer_button_down_on() {
+                                        61
+                                    } else if response.hovered() || response.has_focus() {
+                                        52
+                                    } else {
+                                        38
+                                    }),
+                                );
+                                p.hline(
+                                    rect.x_range(),
+                                    rect.bottom() - 0.5,
+                                    Stroke::new(1., Color32::from_gray(60)),
+                                );
+                                if selected {
+                                    p.rect_filled(
+                                        Rect::from_min_size(rect.min, vec2(4., 48.)),
+                                        0,
+                                        ACCENT,
+                                    );
+                                }
+                                let label = &self.labels[&node.id];
+                                label.paint(p, rect.left_center() + vec2(22., 0.), 20.);
+                                for (text, y, size, color) in [
+                                    (&label.text, 15., 14., Color32::WHITE),
+                                    (&node.description, 34., 11., MUTED),
+                                ] {
+                                    let text = line(
+                                        ui,
+                                        text,
+                                        width - 56.,
+                                        FontId::proportional(size),
+                                        color,
+                                    );
+                                    p.galley(
+                                        rect.min + vec2(44., y - text.size().y / 2.),
+                                        text,
+                                        color,
+                                    );
+                                }
+                                let response = response.on_hover_text(&node.name);
+                                if response.clicked() {
+                                    self.data.selected = Some(node.id);
+                                }
+                                response.context_menu(|ui| {
+                                    ui.set_max_width(240.);
+                                    ui.horizontal(|ui| {
+                                        let (r, _) = ui
+                                            .allocate_exact_size(Vec2::splat(20.), Sense::hover());
+                                        label.paint(ui.painter(), r.center(), 20.);
+                                        ui.strong(&label.text);
+                                    });
+                                    ui.separator();
+                                    if ui.button("Выбрать").clicked() {
+                                        self.data.selected = Some(node.id);
+                                        ui.close();
+                                    }
+                                    ui.add_enabled(false, Button::new("Тест пинга"));
+                                });
+                            }
+                        }
+                    });
+                    if fold {
+                        g.folded = !g.folded;
+                    }
+                    if pin {
+                        g.pinned = !g.pinned;
+                        reorder = true;
+                    }
+                    ui.add_space(12.);
+                }
+                if !found {
+                    ui.label("Ничего не найдено");
+                    if ui.button("Очистить поиск").clicked() {
+                        self.query.clear();
+                    }
+                }
+            });
+        if reorder {
+            self.data.sort();
+        }
+    }
+}

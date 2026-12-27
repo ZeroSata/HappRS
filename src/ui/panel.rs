@@ -1,0 +1,209 @@
+use super::*;
+use happrs::session::Phase;
+
+#[derive(Clone)]
+pub(super) struct Server {
+    pub id: i64,
+    pub group: String,
+    pub label: flags::Label,
+}
+impl Client<'_> {
+    fn displayed(&self) -> Option<Server> {
+        let active = match self.session_state.phase() {
+            Phase::Idle => None,
+            Phase::Starting(a)
+            | Phase::ApplyingProxy(a)
+            | Phase::Connected(a, _)
+            | Phase::Stopping(a)
+            | Phase::NeedsRecovery(a) => Some(a.server),
+        };
+        if let Some(snapshot) = &self.active_server
+            && Some(snapshot.id) == active
+        {
+            return Some(snapshot.clone());
+        }
+        let id = active.or(self.data.selected)?;
+        self.data
+            .groups
+            .iter()
+            .find(|g| g.nodes.iter().any(|n| n.id == id))
+            .and_then(|g| {
+                Some(Server {
+                    id,
+                    group: g.name.clone(),
+                    label: self.labels.get(&id)?.clone(),
+                })
+            })
+    }
+    pub(super) fn session_panel(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter_at(r);
+        background(&p, r);
+        let mode = Rect::from_min_size(r.right_top() + vec2(-164., 24.), vec2(140., 32.));
+        p.rect_filled(mode, 5, Color32::from_white_alpha(18));
+        p.rect_stroke(
+            mode,
+            5,
+            Stroke::new(1., Color32::from_white_alpha(18)),
+            StrokeKind::Inside,
+        );
+        p.text(
+            mode.left_center() + vec2(12., 0.),
+            Align2::LEFT_CENTER,
+            "Прокси",
+            FontId::proportional(14.),
+            MUTED,
+        );
+        icons::icon(
+            &p,
+            "chevron-down",
+            mode.right_center() - vec2(17., 0.),
+            16.,
+            MUTED,
+        );
+        ui.interact(mode, Id::unique("mode"), Sense::hover())
+            .on_hover_text("Режимы недоступны до интеграции ядра");
+        let c = r.center_top() + vec2(0., 180.);
+        let (status, color) = match self.session_state.phase() {
+            Phase::Idle => ("ОТКЛЮЧЕНО", ACCENT),
+            Phase::Starting(_) | Phase::ApplyingProxy(_) => ("ЗАПУСК", Color32::LIGHT_BLUE),
+            Phase::Connected(_, _) => ("ПОДКЛЮЧЕНО", Color32::LIGHT_GREEN),
+            Phase::Stopping(_) => ("ОСТАНОВКА", Color32::LIGHT_BLUE),
+            Phase::NeedsRecovery(_) => ("СБОЙ", Color32::LIGHT_RED),
+        };
+        for i in (0..20).rev() {
+            p.circle_filled(
+                c + vec2(0., 7.),
+                91. + i as f32,
+                Color32::from_black_alpha(6),
+            );
+        }
+        p.circle_stroke(c, 110., Stroke::new(1., Color32::from_white_alpha(24)));
+        p.circle_stroke(c, 105., Stroke::new(1., Color32::from_white_alpha(10)));
+        for i in (0..25).rev() {
+            let t = i as u8;
+            p.circle_filled(
+                c,
+                66. + i as f32,
+                Color32::from_rgb(25 + t / 2, 25 + t / 2, 36 + t),
+            );
+        }
+        p.circle_stroke(c, 90., Stroke::new(1., Color32::from_white_alpha(36)));
+        p.circle_filled(c, 66., Color32::from_rgb(37, 37, 48));
+        p.circle_stroke(c, 66., Stroke::new(1.5, color.gamma_multiply(0.65)));
+        icons::icon(&p, "power", c - vec2(0., 23.), 30., color);
+        p.text(
+            c + vec2(0., 9.),
+            Align2::CENTER_CENTER,
+            status,
+            semibold(11.),
+            Color32::from_gray(221),
+        );
+        let elapsed = self
+            .session_state
+            .elapsed(std::time::Instant::now())
+            .unwrap_or_default()
+            .as_secs();
+        if matches!(self.session_state.phase(), Phase::Connected(..)) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        p.text(
+            c + vec2(0., 30.),
+            Align2::CENTER_CENTER,
+            format!(
+                "{:02}:{:02}:{:02}",
+                elapsed / 3600,
+                elapsed / 60 % 60,
+                elapsed % 60
+            ),
+            semibold(16.),
+            Color32::WHITE,
+        );
+        ui.interact(
+            Rect::from_center_size(c, Vec2::splat(180.)),
+            Id::unique("power"),
+            Sense::hover(),
+        )
+        .on_hover_text("Подключение пока недоступно");
+        let selected = self.displayed();
+        if !matches!(self.session_state.phase(), Phase::Idle) {
+            self.active_server = selected.clone();
+        } else {
+            self.active_server = None;
+        }
+        let bottom = r.center_bottom();
+        let center = bottom - vec2(0., 142.);
+        if let Some(server) = &selected {
+            server.label.paint(&p, center, 34.);
+            let gone = !self.labels.contains_key(&server.id);
+            let sub = if gone {
+                "Удалён из каталога"
+            } else {
+                &server.group
+            };
+            centered(
+                ui,
+                bottom - vec2(0., 82.),
+                r.width() - 36.,
+                sub,
+                FontId::proportional(12.),
+                MUTED,
+            );
+        } else {
+            icons::icon(&p, "globe", center, 34., MUTED);
+        }
+        centered(
+            ui,
+            bottom - vec2(0., 104.),
+            r.width() - 36.,
+            selected
+                .as_ref()
+                .map_or("Сервер не выбран", |s| &s.label.text),
+            semibold(16.),
+            Color32::WHITE,
+        );
+        let ping = Rect::from_center_size(bottom - vec2(0., 40.), vec2(192., 32.));
+        p.rect_filled(ping, 5, Color32::from_white_alpha(19));
+        icons::icon(&p, "gauge", ping.center() - vec2(46., 0.), 17., MUTED);
+        p.text(
+            ping.center() + vec2(10., 0.),
+            Align2::CENTER_CENTER,
+            "Тест пинга",
+            semibold(13.),
+            MUTED,
+        );
+        ui.interact(ping, Id::unique("ping"), Sense::hover())
+            .on_hover_text("Проверка задержки пока недоступна");
+    }
+}
+fn centered(ui: &mut Ui, c: Pos2, w: f32, s: &str, font: FontId, color: Color32) {
+    let galley = super::theme::line(ui, s, w, font, color);
+    let rect = Rect::from_center_size(c, galley.size());
+    ui.painter().galley(rect.min, galley, color);
+    ui.interact(rect, ui.next_auto_id().with(c.y.to_bits()), Sense::hover())
+        .on_hover_text(s);
+}
+fn background(p: &Painter, r: Rect) {
+    p.rect_filled(r, 0, Color32::from_rgb(28, 29, 39));
+    for (offset, alpha) in [(0., 10), (92., 7), (215., 6)] {
+        let mut mesh = Mesh::default();
+        for i in 0..=48 {
+            let t = i as f32 / 48.;
+            let x = r.left() + t * r.width();
+            let y = r.top()
+                + r.height() * (0.62 - 0.44 * t + 0.07 * (t * 6.4 + offset / 90.).sin())
+                + offset;
+            mesh.colored_vertex(
+                pos2(x, y),
+                Color32::from_rgba_unmultiplied(146, 139, 220, alpha),
+            );
+            mesh.colored_vertex(pos2(x, y + 165.), Color32::TRANSPARENT);
+            if i > 0 {
+                let a = i * 2;
+                mesh.add_triangle(a - 2, a - 1, a);
+                mesh.add_triangle(a - 1, a, a + 1);
+            }
+        }
+        p.add(Shape::mesh(mesh));
+    }
+}

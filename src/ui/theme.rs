@@ -40,3 +40,63 @@ pub fn install(ctx: &Context) {
         s.spacing.button_padding = vec2(10., 5.);
     });
 }
+pub fn line(ui: &Ui, s: &str, width: f32, font: FontId, color: Color32) -> std::sync::Arc<Galley> {
+    let mut job = text::LayoutJob::simple_singleline(s.into(), font, color);
+    job.wrap.max_width = width.max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+pub fn tool(
+    ui: &mut Ui,
+    center: Pos2,
+    name: &str,
+    hint: &str,
+    enabled: bool,
+    active: bool,
+) -> Response {
+    let r = Rect::from_center_size(center, Vec2::splat(28.));
+    let id = ui.next_auto_id();
+    ui.skip_ahead_auto_ids(1);
+    let response = ui
+        .interact(
+            r,
+            id,
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        )
+        .on_hover_text(hint);
+    let p = ui.painter();
+    if enabled && response.hovered() {
+        p.rect_filled(
+            r,
+            5,
+            Color32::from_white_alpha(if response.is_pointer_button_down_on() {
+                42
+            } else {
+                24
+            }),
+        );
+    }
+    if response.has_focus() {
+        p.rect_stroke(r, 5, Stroke::new(1., ACCENT), StrokeKind::Inside);
+    }
+    icons::icon(
+        p,
+        name,
+        center,
+        18.,
+        if !enabled {
+            Color32::from_gray(119)
+        } else if active {
+            ACCENT
+        } else {
+            Color32::from_gray(225)
+        },
+    );
+    response
+}
+use super::icons;
