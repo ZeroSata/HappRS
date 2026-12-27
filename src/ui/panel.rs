@@ -8,7 +8,43 @@ pub(super) struct Server {
     pub label: flags::Label,
 }
 impl Client<'_> {
-    fn toggle(&mut self, selected: Option<&Server>) {
+    pub(super) fn choose_server(&mut self, id: i64) {
+        self.data.selected = Some(id);
+        let Some(sim) = &mut self.simulation else {
+            return;
+        };
+        if self.closing {
+            return;
+        }
+        match self.session_state.phase() {
+            Phase::Connected(a, _) | Phase::Starting(a) | Phase::ApplyingProxy(a)
+                if a.server != id =>
+            {
+                self.pending_switch = Some(id);
+                sim.stop(&mut self.session_state);
+            }
+            Phase::Stopping(_) if self.pending_switch.is_some() => {
+                self.pending_switch = Some(id);
+            }
+            _ => {}
+        }
+    }
+
+    // Only an explicit choice queues a restart. Wait for the worker to exit.
+    pub(super) fn take_switch(&mut self, close_requested: bool) -> Option<Server> {
+        let id = self.pending_switch?;
+        if close_requested || self.closing || self.simulation.as_ref()?.error().is_some() {
+            self.pending_switch = None;
+            return None;
+        }
+        if self.session_state.phase() != Phase::Idle {
+            return None;
+        }
+        self.pending_switch = None;
+        self.displayed().filter(|server| server.id == id)
+    }
+
+    pub(super) fn toggle(&mut self, selected: Option<&Server>) {
         let Some(sim) = &mut self.simulation else {
             return;
         };
@@ -109,6 +145,9 @@ impl Client<'_> {
             Phase::Starting(_) => ("ЗАПУСК", Color32::LIGHT_BLUE),
             Phase::ApplyingProxy(_) => ("ПОДКЛЮЧЕНИЕ", Color32::LIGHT_BLUE),
             Phase::Connected(_, _) => ("ПОДКЛЮЧЕНО", Color32::LIGHT_GREEN),
+            Phase::Stopping(_) if self.pending_switch.is_some() => {
+                ("СМЕНА СЕРВЕРА", Color32::LIGHT_BLUE)
+            }
             Phase::Stopping(_) => ("ОСТАНОВКА", Color32::LIGHT_BLUE),
             Phase::NeedsRecovery(_) => ("ВОССТАНОВЛЕНИЕ", Color32::LIGHT_RED),
         };

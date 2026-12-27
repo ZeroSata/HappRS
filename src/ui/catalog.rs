@@ -103,6 +103,7 @@ impl Client<'_> {
         let q = self.query.trim().to_lowercase();
         let mut found = false;
         let mut reorder = false;
+        let mut chosen = None;
         let width = ui.available_width() - 8.;
         ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -313,7 +314,7 @@ impl Client<'_> {
                                 }
                                 let response = response.on_hover_text(&node.name);
                                 if response.clicked() {
-                                    self.data.selected = Some(node.id);
+                                    chosen = Some(node.id);
                                 }
                                 let mut node_menu = |ui: &mut Ui| {
                                     ui.set_max_width(240.);
@@ -325,7 +326,7 @@ impl Client<'_> {
                                     });
                                     ui.separator();
                                     if ui.button("Выбрать").clicked() {
-                                        self.data.selected = Some(node.id);
+                                        chosen = Some(node.id);
                                         ui.close();
                                     }
                                     ui.add_enabled(false, Button::new("Тест пинга"));
@@ -361,6 +362,10 @@ impl Client<'_> {
             });
         if reorder {
             self.data.sort();
+        }
+        if let Some(id) = chosen {
+            self.choose_server(id);
+            ui.ctx().request_repaint();
         }
     }
 }

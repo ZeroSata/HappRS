@@ -24,6 +24,7 @@ pub struct Client<'a> {
     session_state: happrs::session::Session,
     simulation: Option<Simulation>,
     active_server: Option<panel::Server>,
+    pending_switch: Option<i64>,
     expanded: bool,
     page: usize,
     add: bool,
@@ -56,6 +57,7 @@ impl<'a> Client<'a> {
             session_state: Default::default(),
             simulation: None,
             active_server: None,
+            pending_switch: None,
             labels: Default::default(),
             data,
             demo,
@@ -123,6 +125,16 @@ impl<'a> Client<'a> {
                 self.page = 0;
             }
         }
+        let close_requested = ui.input(|i| i.viewport().close_requested());
+        if self.labels.is_empty() {
+            for n in self.data.groups.iter().flat_map(|g| &g.nodes) {
+                self.labels
+                    .insert(n.id, flags::Label::parse(&n.name, n.region.as_deref()));
+            }
+        }
+        if let Some(server) = self.take_switch(close_requested) {
+            self.toggle(Some(&server));
+        }
         if self.job.busy() || self.simulation.as_ref().is_some_and(Simulation::busy) {
             let delay =
                 if !self.job.busy() && matches!(self.session_state.phase(), Phase::Connected(..)) {
@@ -132,7 +144,7 @@ impl<'a> Client<'a> {
                 };
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(delay));
-            if ui.input(|i| i.viewport().close_requested()) {
+            if close_requested {
                 self.job.cancel();
                 if let Some(sim) = &mut self.simulation {
                     sim.stop(&mut self.session_state);
@@ -142,12 +154,6 @@ impl<'a> Client<'a> {
             }
         } else if self.closing {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-        }
-        if self.labels.is_empty() {
-            for n in self.data.groups.iter().flat_map(|g| &g.nodes) {
-                self.labels
-                    .insert(n.id, flags::Label::parse(&n.name, n.region.as_deref()));
-            }
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::from_gray(25)))

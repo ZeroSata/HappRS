@@ -156,6 +156,124 @@ fn session_snapshot_survives_removal() {
 }
 
 #[test]
+fn click_switches_only_after_the_previous_session_ends() {
+    use happrs::engine::{Engine, EngineError, Health};
+    use std::time::{Duration, Instant};
+    #[derive(Default)]
+    struct Demo {
+        ready: bool,
+        fail_stop: bool,
+    }
+    impl Engine for Demo {
+        fn launch(&mut self, _: happrs::session::Attempt) -> Result<(), EngineError> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Result<Health, EngineError> {
+            Ok(if std::mem::replace(&mut self.ready, true) {
+                Health::Connected
+            } else {
+                Health::Ready
+            })
+        }
+        fn stop(&mut self) -> Result<(), EngineError> {
+            if std::mem::take(&mut self.fail_stop) {
+                Err(EngineError::Cleanup)
+            } else {
+                Ok(())
+            }
+        }
+    }
+    fn wait(app: &mut Client, until: impl Fn(Phase) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !until(app.session_state.phase()) {
+            assert!(Instant::now() < deadline, "{:?}", app.session_state.phase());
+            app.simulation
+                .as_mut()
+                .unwrap()
+                .poll(&mut app.session_state);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, true).unwrap();
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, true, &mut job);
+    app.enable_simulation();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(1002., 726.);
+    app.choose_server(11);
+    assert_eq!(app.session_state.phase(), Phase::Idle);
+    app.simulation
+        .as_mut()
+        .unwrap()
+        .start(&mut app.session_state, 11, Demo::default())
+        .unwrap();
+    wait(&mut app, |p| matches!(p, Phase::Connected(..)));
+    let before = app.session_state.phase();
+    app.choose_server(11);
+    assert_eq!(app.session_state.phase(), before);
+    draw_frame(&ctx, &mut app, size, 1.);
+    let shapes = draw_frame(&ctx, &mut app, size, 1.);
+    let pos = shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text().starts_with("Токио") => {
+                Some(t.pos + vec2(5., 6.))
+            }
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events: vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| app.draw(ui));
+    }
+    assert_eq!(app.data.selected, Some(23));
+    assert!(matches!(app.session_state.phase(), Phase::Stopping(a) if a.server == 11));
+    assert!(app.take_switch(false).is_none());
+    wait(&mut app, |p| p == Phase::Idle);
+    let next = app.take_switch(false).unwrap();
+    assert_eq!(next.id, 23);
+    assert!(app.take_switch(false).is_none());
+    app.simulation
+        .as_mut()
+        .unwrap()
+        .start(
+            &mut app.session_state,
+            next.id,
+            Demo {
+                fail_stop: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    wait(&mut app, |p| matches!(p, Phase::Connected(..)));
+    draw_frame(&ctx, &mut app, size, 1.);
+    assert_eq!(app.active_server.as_ref().unwrap().id, 23);
+    assert!(matches!((before, app.session_state.phase()),
+        (Phase::Connected(a, old), Phase::Connected(b, new)) if a.id != b.id && new > old));
+
+    app.choose_server(11);
+    app.choose_server(21);
+    assert_eq!(app.pending_switch, Some(21));
+    wait(&mut app, |p| matches!(p, Phase::NeedsRecovery(_)));
+    assert!(app.take_switch(false).is_none());
+    assert!(app.pending_switch.is_none());
+}
+
+#[test]
 fn failed_draft_can_be_corrected_in_small_window() {
     let mut job = Job::failed_import();
     let mut data = Catalog::default();
@@ -233,6 +351,7 @@ fn explicit_demo_and_close_wait_for_worker() {
         .unwrap()
         .start(&mut app.session_state, 11, Waiting)
         .unwrap();
+    app.pending_switch = Some(23);
     let frame = |app: &mut Client, close: bool| {
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
@@ -264,4 +383,5 @@ fn explicit_demo_and_close_wait_for_worker() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(app.session_state.phase(), Phase::Idle);
+    assert!(app.pending_switch.is_none());
 }
