@@ -132,7 +132,7 @@ impl Client<'_> {
             self.active_server = None;
         }
         let bottom = r.center_bottom();
-        let center = bottom - vec2(0., 142.);
+        let center = bottom - vec2(0., 136.);
         if let Some(server) = &selected {
             server.label.paint(&p, center, 34.);
             let gone = !self.labels.contains_key(&server.id);
@@ -185,13 +185,13 @@ fn centered(ui: &mut Ui, c: Pos2, w: f32, s: &str, font: FontId, color: Color32)
 }
 fn background(p: &Painter, r: Rect) {
     p.rect_filled(r, 0, Color32::from_rgb(28, 29, 39));
-    for (offset, alpha) in [(0., 10), (92., 7), (215., 6)] {
+    for (offset, alpha) in [(-110., 9), (116., 8), (318., 7)] {
         let mut mesh = Mesh::default();
         for i in 0..=48 {
             let t = i as f32 / 48.;
             let x = r.left() + t * r.width();
             let y = r.top()
-                + r.height() * (0.62 - 0.44 * t + 0.07 * (t * 6.4 + offset / 90.).sin())
+                + r.height() * (0.03 + 0.57 * t + 0.07 * (t * 6.4 + offset / 90.).sin())
                 + offset;
             mesh.colored_vertex(
                 pos2(x, y),

@@ -88,7 +88,11 @@ pub fn update(
             let (revision,blob):(i64,Vec<u8>)=db.query_row("SELECT revision,payload FROM sources JOIN secrets ON source=id WHERE id=? AND remote=1",[id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|DB)?;
             let text = String::from_utf8(protect(&blob, false)?).map_err(|_| DB)?;
             let (url, body) = text.split_once('\n').ok_or(DB)?;
-            let old = import::entries(body)?;
+            let old = if body.trim().is_empty() {
+                Vec::new()
+            } else {
+                import::entries(body)?
+            };
             let mut stmt = db
                 .prepare("SELECT id FROM nodes WHERE source=? ORDER BY position")
                 .map_err(|_| DB)?;
@@ -145,7 +149,7 @@ pub fn update(
         id
     } else {
         tx.execute(
-            "INSERT INTO sources(name,remote) VALUES(?,?)",
+            "INSERT INTO sources(id,name,remote) SELECT max(next,(SELECT coalesce(max(id),0)+1 FROM sources)),?,? FROM sequence",
             params![name, !address.is_empty()],
         )
         .map_err(|_| DB)?;

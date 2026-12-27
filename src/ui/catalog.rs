@@ -59,6 +59,12 @@ impl Client<'_> {
                 self.add = true;
                 ui.close();
             }
+            if ui.button("Вставить конфигурации").clicked() {
+                self.add = true;
+                self.remote = false;
+                self.paste = true;
+                ui.close();
+            }
             for (value, caption) in [(true, "Свернуть все"), (false, "Раскрыть все")]
             {
                 if ui.button(caption).clicked() {
@@ -93,9 +99,6 @@ impl Client<'_> {
                     .size(12.)
                     .color(MUTED),
             );
-        }
-        if self.job.refreshing.is_none() && self.job.failed.is_none() && !self.message.is_empty() {
-            ui.label(&self.message);
         }
         let q = self.query.trim().to_lowercase();
         let mut found = false;
@@ -193,12 +196,9 @@ impl Client<'_> {
                             false,
                         )
                         .clicked()
+                            && let Err(err) = self.job.start(Request::Refresh(g.id))
                         {
-                            self.message = self
-                                .job
-                                .start(Request::Refresh(g.id))
-                                .err()
-                                .unwrap_or_default();
+                            self.job.failed = Some((g.id, err));
                         }
                         tool(
                             ui,
@@ -209,8 +209,10 @@ impl Client<'_> {
                             false,
                         );
                         let menu = tool(ui, right, "ellipsis", "Меню группы", true, false);
-                        Popup::menu(&menu).show(|ui| {
+                        let mut group_menu = |ui: &mut Ui| {
+                            ui.set_max_width(240.);
                             ui.strong(&g.name);
+                            dialogs::actions(ui, g, None, &mut self.dialog);
                             if ui
                                 .button(if g.pinned {
                                     "Открепить"
@@ -222,7 +224,9 @@ impl Client<'_> {
                                 pin = true;
                                 ui.close();
                             }
-                        });
+                        };
+                        Popup::menu(&menu).show(&mut group_menu);
+                        hit.context_menu(group_menu);
                         if self.job.refreshing == Some(g.id) && self.job.busy() {
                             ui.horizontal(|ui| {
                                 ui.spinner();
@@ -236,12 +240,10 @@ impl Client<'_> {
                             && *id == g.id
                         {
                             ui.colored_label(Color32::LIGHT_RED, error);
-                            if ui.button("Повторить").clicked() {
-                                self.message = self
-                                    .job
-                                    .start(Request::Refresh(g.id))
-                                    .err()
-                                    .unwrap_or_default();
+                            if ui.button("Повторить").clicked()
+                                && let Err(err) = self.job.start(Request::Refresh(g.id))
+                            {
+                                self.job.failed = Some((g.id, err));
                             }
                         }
                         if !g.folded || !q.is_empty() {
@@ -313,7 +315,7 @@ impl Client<'_> {
                                 if response.clicked() {
                                     self.data.selected = Some(node.id);
                                 }
-                                response.context_menu(|ui| {
+                                let mut node_menu = |ui: &mut Ui| {
                                     ui.set_max_width(240.);
                                     ui.horizontal(|ui| {
                                         let (r, _) = ui
@@ -327,7 +329,17 @@ impl Client<'_> {
                                         ui.close();
                                     }
                                     ui.add_enabled(false, Button::new("Тест пинга"));
-                                });
+                                    dialogs::actions(ui, g, Some(node), &mut self.dialog);
+                                };
+                                response.context_menu(&mut node_menu);
+                                let popup = Popup::from_response(&response)
+                                    .id(response.id.with("keyboard"));
+                                if response.has_focus()
+                                    && ui.input(|i| i.modifiers.shift && i.key_pressed(Key::F10))
+                                {
+                                    Popup::open_id(ui.ctx(), response.id.with("keyboard"));
+                                }
+                                popup.open_memory(None).show(node_menu);
                             }
                         }
                     });

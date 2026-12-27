@@ -80,10 +80,16 @@ PRAGMA user_version=2;",
     INSERT OR IGNORE INTO nodes VALUES(23,2,'🇯🇵 Токио 🎮','VLESS / TCP / REALITY',3),(24,2,'[EU] Европа','VLESS / TCP / REALITY',4),(25,2,'FINANCE • резерв','VLESS / TCP / REALITY',5),(26,2,'🇩🇪 Франкфурт ⚡','VLESS / TCP / REALITY',6);")?;
         }
         if demo {
-            tx.execute_batch("UPDATE sources SET updated=unixepoch(),used_bytes='1500000000',quota='10000000000',hours=6,expires=unixepoch('+30 days') WHERE id=1;
+            tx.execute_batch("UPDATE sources SET updated=unixepoch(),used_bytes='1500000000',quota='10000000000',hours=6,expires=unixepoch('now','+30 days') WHERE id=1;
  UPDATE sources SET unlimited=1,used_bytes='830000000',updated=unixepoch() WHERE id=2;
  UPDATE sequence SET next=(SELECT max(id)+1 FROM nodes);")?;
         }
+    }
+    if demo {
+        tx.execute(
+            "UPDATE sources SET expires=updated+2592000 WHERE id=1 AND expires IS NULL",
+            [],
+        )?;
     }
     let (selected, expanded) = tx.query_row(
         "SELECT selected,expanded FROM preferences WHERE id=1",
@@ -96,7 +102,7 @@ PRAGMA user_version=2;",
         ..Default::default()
     };
     {
-        let mut groups = tx.prepare("SELECT id,name,pinned,folded,strftime('%d.%m.%Y %H:%M',updated,'unixepoch','localtime'),remote,used_bytes,quota,unlimited,expires,strftime('%d.%m.%Y',expires,'unixepoch','localtime'),hours,notice FROM sources")?;
+        let mut groups = tx.prepare("SELECT id,name,pinned,folded,strftime('%d.%m.%Y %H:%M',updated,'unixepoch','localtime'),remote,used_bytes,quota,unlimited,expires,strftime('%d.%m.%Y',expires,'unixepoch','localtime'),hours,notice,revision FROM sources")?;
         let mut nodes = tx
             .prepare("SELECT id,name,description FROM nodes WHERE source=? ORDER BY position,id")?;
         let mut rows = groups.query([])?;
@@ -122,6 +128,7 @@ PRAGMA user_version=2;",
                 })?
                 .collect::<Result<_>>()?;
             catalog.groups.push(Group {
+                revision: row.get(13)?,
                 id,
                 name: row.get(1)?,
                 pinned: row.get(2)?,
@@ -190,6 +197,7 @@ mod tests {
         {
             let mut db = Connection::open(&file)?;
             let mut c = load(&mut db, true)?;
+            assert!(c.groups[0].details.date.is_some());
             assert_eq!(c.groups[0].matching("(центр)").len(), 1);
             assert_eq!(c.groups[1].matching("[eu]").len(), 1);
             c.selected = Some(21);

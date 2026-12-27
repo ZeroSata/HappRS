@@ -86,7 +86,17 @@ pub fn entries(body: &str) -> Result<Vec<Entry>, String> {
         }
         match parse(line) {
             Some(n) if seen.insert(n.key.clone()) => nodes.push(n),
-            _ => errors.push((i + 1).to_string()),
+            Some(_) => errors.push(format!("{} — дубликат", i + 1)),
+            None => {
+                let reason = if !line.to_lowercase().starts_with("vless://") {
+                    "нужен формат VLESS"
+                } else if !line.contains("security=reality") {
+                    "нужен TCP/REALITY"
+                } else {
+                    "проверьте UUID, адрес, порт, SNI и pbk"
+                };
+                errors.push(format!("{} — {reason}", i + 1));
+            }
         }
         if errors.len() >= 10 {
             break;
@@ -97,8 +107,8 @@ pub fn entries(body: &str) -> Result<Vec<Entry>, String> {
     }
     if !errors.is_empty() {
         return Err(format!(
-            "Проверьте VLESS TCP/REALITY и дубликаты. Строки {}",
-            errors.join(", ")
+            "Список не импортирован. Проверьте строки\n{}",
+            errors.join("\n")
         ));
     }
     if nodes.is_empty() {
@@ -159,7 +169,7 @@ mod tests {
     #[test]
     fn invalid_batch_is_private() {
         let err = entries("\nwrong-SECRET\n\nxyz").err().unwrap();
-        assert!(err.ends_with("2, 4") && !err.contains("SECRET"));
+        assert!(err.contains("2 —") && err.contains("4 —") && !err.contains("SECRET"));
         assert_eq!(decode(BASE64_STANDARD.encode("test")).unwrap(), "test");
         let meta = usage("download=2; upload=3; total=0");
         assert_eq!((meta.used, meta.limit), (Some(5), Some(0)));

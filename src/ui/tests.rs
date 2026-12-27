@@ -116,7 +116,7 @@ fn minimum_window_virtualizes_large_catalogs() {
                 client.expanded = expanded;
                 ctx.clear_animations();
                 let frame = draw_frame(&ctx, &mut client, vec2(740., 470.), scale);
-                let drawn=frame.iter().filter(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text().starts_with("Сервер 0")||t.galley.text().starts_with("Сервер 1"))).count();
+                let drawn=frame.iter().filter(|s|matches!(&s.shape,Shape::Text(t) if t.galley.text().starts_with("Сервер ")&&t.galley.text().contains("🎮"))).count();
                 assert!((1..=8).contains(&drawn));
                 assert!(frame.len() < 210);
             }
@@ -153,4 +153,38 @@ fn session_snapshot_survives_removal() {
     draw_frame(&ctx, &mut client, vec2(740., 470.), 1.);
     assert!(client.active_server.is_none());
     assert_eq!(client.data.selected, Some(21));
+}
+
+#[test]
+fn failed_draft_can_be_corrected_in_small_window() {
+    let mut job = Job::failed_import();
+    let mut data = Catalog::default();
+    let mut app = Client::new(&mut data, false, &mut job);
+    app.add = true;
+    app.submitting = true;
+    app.remote = false;
+    app.input = "TEST_SECRET\ninvalid".into();
+    app.name = "Group".into();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    for scale in [1., 1.25, 1.5, 2.] {
+        let size = vec2(740., 470.);
+        draw_frame(&ctx, &mut app, size, scale);
+        let shapes = draw_frame(&ctx, &mut app, size, scale);
+        assert!(app.add && !app.submitting);
+        assert_eq!(app.input, "TEST_SECRET\ninvalid");
+        assert!(app.form_error.contains('2'));
+        assert!(
+            !shapes.iter().any(
+                |s| matches!(&s.shape,Shape::Text(t) if t.galley.text().contains("TEST_SECRET"))
+            )
+        );
+        assert!(
+            shapes.iter().any(
+                |s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Отмена"&&t.pos.y<450.)
+            )
+        );
+    }
+    app.dismiss(&ctx);
+    assert!(app.input.is_empty());
 }

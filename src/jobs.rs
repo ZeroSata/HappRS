@@ -19,29 +19,46 @@ pub struct Job {
 }
 impl Job {
     pub fn start(&mut self, req: Request) -> Result<(), String> {
-        if self.busy() {
-            return Err("Дождитесь обновления".into());
-        }
-        self.refreshing = match &req {
+        let source = match &req {
             Request::Refresh(id) => Some(*id),
             _ => None,
         };
+        self.spawn(false, source, move |db, stop| {
+            subscriptions::update(db, req, stop, platform::protect, subscriptions::fetch)
+        })
+    }
+    pub fn edit(
+        &mut self,
+        demo: bool,
+        t: happrs::edit::Target,
+        c: happrs::edit::Change,
+    ) -> Result<(), String> {
+        self.spawn(demo, None, move |db, _| {
+            happrs::edit::apply(db, demo, t, c, platform::protect)
+        })
+    }
+    fn spawn(
+        &mut self,
+        demo: bool,
+        source: Option<i64>,
+        work: impl FnOnce(&mut rusqlite::Connection, &AtomicBool) -> Result<Catalog, String>
+        + Send
+        + 'static,
+    ) -> Result<(), String> {
+        if self.busy() {
+            return Err("Дождитесь обновления".into());
+        }
+        self.refreshing = source;
         self.failed = None;
         self.cancel = Arc::default();
         let stop = self.cancel.clone();
         self.worker = Some(
             std::thread::Builder::new()
                 .spawn(move || {
-                    let path = platform::database(false).map_err(|e| e.to_string())?;
+                    let path = platform::database(demo).map_err(|e| e.to_string())?;
                     let mut db =
                         rusqlite::Connection::open(path).map_err(|_| "Ошибка базы каталога")?;
-                    subscriptions::update(
-                        &mut db,
-                        req,
-                        &stop,
-                        platform::protect,
-                        subscriptions::fetch,
-                    )
+                    work(&mut db, &stop)
                 })
                 .map_err(|_| "Не удалось запустить обновление")?,
         );
@@ -100,6 +117,22 @@ impl Drop for Job {
         self.cancel();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+impl Job {
+    pub fn failed_import() -> Self {
+        let worker = std::thread::spawn(|| Err("Ошибка строки 2".into()));
+        while !worker.is_finished() {
+            std::thread::yield_now();
+        }
+        Self {
+            worker: Some(worker),
+            refreshing: None,
+            failed: None,
+            cancel: Arc::default(),
         }
     }
 }

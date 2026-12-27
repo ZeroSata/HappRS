@@ -16,6 +16,7 @@ pub struct Catalog {
     pub expanded: bool,
 }
 pub struct Group {
+    pub revision: i64,
     pub details: Metadata,
     pub remote: bool,
     pub id: i64,

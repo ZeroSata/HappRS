@@ -1,4 +1,5 @@
 mod catalog;
+mod dialogs;
 mod metadata;
 mod navigation;
 mod panel;
@@ -23,6 +24,15 @@ pub struct Client<'a> {
     expanded: bool,
     page: usize,
     add: bool,
+    paste: bool,
+    form_open: bool,
+    restore_focus: Option<Id>,
+    show_error: bool,
+    dialog: Option<dialogs::Edit>,
+    submitting: bool,
+    reveal: bool,
+    form_error: String,
+    notice_until: Option<std::time::Instant>,
     closing: bool,
     job: &'a mut Job,
     remote: bool,
@@ -48,6 +58,15 @@ impl<'a> Client<'a> {
             query: String::new(),
             page: 0,
             add: false,
+            paste: false,
+            form_open: false,
+            restore_focus: None,
+            show_error: false,
+            dialog: None,
+            submitting: false,
+            reveal: false,
+            form_error: String::new(),
+            notice_until: None,
             closing: false,
             job,
             remote: true,
@@ -58,7 +77,24 @@ impl<'a> Client<'a> {
     }
     fn draw(&mut self, ui: &mut Ui) {
         if let Some(message) = self.job.poll(self.data) {
-            self.message = message.unwrap_or_else(|e| e);
+            match message {
+                Ok(msg) => {
+                    if self.submitting {
+                        if self.add {
+                            self.query.clear();
+                            self.page = 0;
+                        }
+                        self.dismiss(ui.ctx());
+                    }
+                    self.notify(msg);
+                }
+                Err(error) if self.submitting => {
+                    self.form_error = error;
+                    self.show_error = true;
+                    self.submitting = false;
+                }
+                Err(error) => self.notify(error),
+            }
             self.labels.clear();
         }
         if self.job.busy() {
@@ -109,7 +145,7 @@ impl<'a> Client<'a> {
                     .strong()
                     .color(Color32::WHITE),
                 );
-                content.add_space(16.);
+                content.add_space(if self.page == 0 { 4. } else { 16. });
                 match self.page {
                     0 => self.catalog(&mut content),
                     1 => {
@@ -158,74 +194,7 @@ impl<'a> Client<'a> {
                         self.page = 0;
                     }
                 }
-                if self.add {
-                    let modal = Modal::new(Id::unique("add")).show(ui.ctx(), |ui| {
-                        ui.set_width(460.);
-                        ui.heading("Добавить конфигурацию");
-                        if self.demo {
-                            ui.label("Для импорта запустите приложение без --demo.");
-                        } else {
-                            ui.horizontal(|ui| {
-                                ui.selectable_value(&mut self.remote, true, "Подписка");
-                                ui.selectable_value(&mut self.remote, false, "Конфигурации");
-                            });
-                            ui.label("Название группы");
-                            ui.add(
-                                TextEdit::singleline(&mut self.name)
-                                    .desired_width(f32::INFINITY)
-                                    .char_limit(100),
-                            );
-                            ui.label(if self.remote {
-                                "URL подписки HTTPS"
-                            } else {
-                                "VLESS TCP/REALITY, одна ссылка на строку"
-                            });
-                            let edit = if self.remote {
-                                TextEdit::singleline(&mut self.input)
-                            } else {
-                                TextEdit::multiline(&mut self.input).desired_rows(6)
-                            };
-                            ScrollArea::vertical().max_height(145.).show(ui, |ui| {
-                                ui.add(
-                                    edit.desired_width(f32::INFINITY)
-                                        .char_limit(happrs::import::LIMIT)
-                                        .password(true),
-                                );
-                            });
-                            if ui
-                                .add_enabled(
-                                    !self.job.busy()
-                                        && !self.name.trim().is_empty()
-                                        && !self.input.trim().is_empty(),
-                                    Button::new("Добавить").fill(ACCENT),
-                                )
-                                .clicked()
-                            {
-                                self.message = self
-                                    .job
-                                    .start(Request::Add {
-                                        name: std::mem::take(&mut self.name),
-                                        input: std::mem::take(&mut self.input),
-                                        remote: self.remote,
-                                    })
-                                    .err()
-                                    .unwrap_or_default();
-                                self.page = 0;
-                                self.query.clear();
-                                ui.close();
-                            }
-                        }
-
-                        if ui.button("Закрыть").clicked() {
-                            ui.close();
-                        }
-                    });
-                    if modal.should_close() {
-                        self.add = false;
-                        self.input.clear();
-                        self.name.clear();
-                    }
-                }
+                self.dialogs(ui);
             });
     }
 }

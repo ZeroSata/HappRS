@@ -88,3 +88,51 @@ fn encrypted_import_and_refresh() {
     assert_eq!(c.groups[0].nodes[0].id, renamed.groups[0].nodes[0].id);
     assert_eq!(renamed.groups[0].nodes[0].name, "second");
 }
+
+#[test]
+#[cfg(windows)]
+fn encrypted_remove_then_refresh() {
+    use happrs::{
+        edit::{self, Change, Target},
+        storage,
+        subscriptions::{Request, update},
+    };
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    storage::load(&mut db, false).unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let source = "https://example.invalid/list";
+    let line = format!(
+        "vless://00000000-0000-0000-0000-000000000001@example.invalid:443?security=reality&sni=test.invalid&pbk={}#first",
+        "A".repeat(43)
+    );
+    let list = format!("{line}\n\n{}", line.replace(":443", ":444"));
+    let request = Request::Add {
+        name: "test".into(),
+        input: source.into(),
+        remote: true,
+    };
+    let c = update(&mut db, request, &stop, protect, |_| {
+        Ok((list.clone(), Default::default()))
+    })
+    .unwrap();
+    let g = &c.groups[0];
+    let t = Target {
+        source: g.id,
+        node: Some(g.nodes[0].id),
+        revision: g.revision,
+    };
+    assert!(
+        edit::apply(&mut db, false, t, Change::Delete, |_, _| Err(
+            "locked".into()
+        ))
+        .is_err()
+    );
+    let edited = edit::apply(&mut db, false, t, Change::Delete, protect).unwrap();
+    assert_eq!(edited.groups[0].nodes.len(), 1);
+    let refreshed = update(&mut db, Request::Refresh(t.source), &stop, protect, |_| {
+        Ok((list, Default::default()))
+    })
+    .unwrap();
+    assert_ne!(refreshed.groups[0].nodes[0].id, g.nodes[0].id);
+    assert_eq!(refreshed.groups[0].nodes[1].id, g.nodes[1].id);
+}

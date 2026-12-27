@@ -22,7 +22,7 @@ impl Client<'_> {
             let y = if i == 6 {
                 r.bottom() - 52.
             } else {
-                r.top() + 12. + 44. * i as f32
+                r.top() + 6. + 44. * i as f32
             };
             let rect = Rect::from_min_size(pos2(r.left() + 6., y), vec2(r.width() - 12., 40.));
             let response = ui
@@ -31,7 +31,12 @@ impl Client<'_> {
             let active = i == self.page + 2;
             let p = ui.painter();
             if response.has_focus() {
-                p.rect_stroke(rect, 6, Stroke::new(1., ACCENT), StrokeKind::Inside);
+                p.rect_stroke(
+                    rect.expand(1.),
+                    6,
+                    Stroke::new(1., ACCENT),
+                    StrokeKind::Inside,
+                );
             }
             if active || response.hovered() || response.has_focus() {
                 p.rect_filled(
