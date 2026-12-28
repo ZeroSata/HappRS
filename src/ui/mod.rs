@@ -3,6 +3,8 @@ mod dialogs;
 mod metadata;
 mod navigation;
 mod panel;
+#[cfg(feature = "vm-renderer")]
+mod probe;
 #[cfg(test)]
 mod tests;
 use eframe::egui::*;
@@ -24,6 +26,8 @@ pub struct Client<'a> {
     session_state: happrs::session::Session,
     worker: Option<SessionWorker>,
     real: bool,
+    #[cfg(feature = "vm-renderer")]
+    probe: probe::Probe,
     active_server: Option<panel::Server>,
     pending_switch: Option<i64>,
     expanded: bool,
@@ -60,6 +64,8 @@ impl<'a> Client<'a> {
             session_state: Default::default(),
             worker: None,
             real: false,
+            #[cfg(feature = "vm-renderer")]
+            probe: Default::default(),
             active_server: None,
             pending_switch: None,
             labels: Default::default(),

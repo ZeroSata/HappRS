@@ -3,6 +3,7 @@
 use crate::{import, session::Attempt};
 use std::fmt;
 use zeroize::Zeroizing;
+mod outbound;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
@@ -52,7 +53,13 @@ impl ValidatedConfig {
         {
             return Err(Ports);
         }
-        let raw = input.split_once('#').map_or(input, |(url, _)| url);
+        let converted;
+        let raw = if input.trim_start().starts_with('{') {
+            converted = outbound::to_link(input)?;
+            converted.as_str()
+        } else {
+            input.split_once('#').map_or(input, |(url, _)| url)
+        };
         if raw.chars().any(char::is_whitespace) {
             return Err(Invalid);
         }
@@ -205,6 +212,64 @@ mod tests {
                 .all(|v| v["listen"] == "127.0.0.1")
         );
         assert_eq!(v["outbounds"].as_array().unwrap().len(), 1);
+    }
+    #[test]
+    fn catalog_json_and_link_produce_identical_core_config() {
+        use serde_json::json;
+        let u = import::parse_uri(SAMPLE).unwrap();
+        let key = u.query_pairs().find(|(k, _)| k == "pbk").unwrap().1;
+        let user = json!({"id":u.username(),"encryption":"none","flow":"xtls-rprx-vision"});
+        let mut out = json!({"protocol":"vless","tag":"PRIVATE",
+            "settings":{"vnext":[{"address":"node.invalid","port":443,"users":[user]}]},
+            "streamSettings":{"network":"tcp","security":"reality","realitySettings":{
+                "serverName":"test.invalid","publicKey":key,"shortId":"00ab","fingerprint":"firefox"
+            },"sockopt":{"interface":"PRIVATE"}}});
+        let doc = json!([{"remarks":"PRIVATE","routing":{"rules":["PRIVATE"]},
+            "outbounds":[out,{"protocol":"freedom"}]}]);
+        let batch = import::parse(&doc.to_string(), Default::default()).unwrap();
+        assert_eq!(batch.records.len(), 1);
+        let expected = ValidatedConfig::parse(
+            attempt(),
+            &format!("{SAMPLE}&fp=firefox&sid=00ab&flow=xtls-rprx-vision"),
+        )
+        .unwrap()
+        .xray_json()
+        .unwrap();
+        let check = |input: &str| {
+            let config = ValidatedConfig::parse(attempt(), input).unwrap();
+            assert!(config.xray_json().unwrap() == expected);
+        };
+        check(&batch.records[0].key);
+        out["settings"] = user;
+        out["settings"]["address"] = json!("node.invalid");
+        out["settings"]["port"] = json!("443");
+        out["streamSettings"]["network"] = json!("raw");
+        let reality = &mut out["streamSettings"]["realitySettings"];
+        reality.as_object_mut().unwrap().remove("publicKey");
+        reality["password"] = json!(key);
+        check(&out.to_string());
+        for (path, bad) in [
+            ("/settings/address", json!("host:443@other")),
+            ("/settings/id", json!("bad")),
+            ("/settings/port", json!(65536)),
+            ("/settings/flow", json!("PRIVATE")),
+            ("/settings/encryption", json!("PRIVATE")),
+            ("/streamSettings/network", json!("xhttp")),
+            ("/streamSettings/security", json!("tls")),
+            ("/streamSettings/realitySettings/shortId", json!("f")),
+            ("/streamSettings/realitySettings/password", json!("bad")),
+            (
+                "/streamSettings/realitySettings/serverName",
+                json!("host&sid=aa"),
+            ),
+        ] {
+            let mut item = out.clone();
+            *item.pointer_mut(path).unwrap() = bad;
+            assert!(
+                ValidatedConfig::parse(attempt(), &item.to_string()).is_err(),
+                "{path}"
+            );
+        }
     }
     #[test]
     fn malformed_parameters_do_not_pass() {

@@ -329,6 +329,10 @@ impl Client<'_> {
             );
         }
         let ping = Rect::from_center_size(bottom - vec2(0., 33.), vec2(192., 32.));
+        #[cfg(feature = "vm-renderer")]
+        if self.real && self.probe.show(ui, ping, self.session_state.phase()) {
+            return;
+        }
         p.rect_filled(ping, 5, Color32::from_white_alpha(19));
         icons::icon(&p, "gauge", ping.center() - vec2(46., 0.), 17., MUTED);
         p.text(
