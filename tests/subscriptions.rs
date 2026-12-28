@@ -152,3 +152,20 @@ fn v3_migration_and_parameter_reordering() {
     assert_eq!(c.selected, Some(9));
     assert_eq!(c.groups[0].name, "Моя группа");
 }
+#[test]
+fn protected_selection_follows_id_and_fails_closed() {
+    let mut db = memory();
+    run(&mut db, add(), &format!("{}\n{}", node(1), node(2))).unwrap();
+    run(
+        &mut db,
+        Request::Refresh(1),
+        &format!("{}\n{}", node(2), node(1)),
+    )
+    .unwrap();
+    let get = |id| storage::server_profile(&db, id, |v| Some(v.to_owned()));
+    assert!(get(1).unwrap().ends_with(":1"));
+    assert!(get(2).unwrap().ends_with(":2"));
+    assert!(get(0).is_none());
+    assert!(storage::server_profile(&db, 1, |_| None).is_none());
+    assert!(storage::server_profile(&db, 1, |_| Some(b"\nmissing".to_vec())).is_none());
+}

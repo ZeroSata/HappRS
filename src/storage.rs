@@ -207,6 +207,29 @@ pub(crate) fn read(
     Ok(catalog)
 }
 
+/// Resolve the ID and the associated protected record in one SQLite snapshot.
+pub fn server_profile(
+    db: &Connection,
+    id: i64,
+    unseal: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Option<zeroize::Zeroizing<String>> {
+    use zeroize::Zeroizing;
+    let (payload,index,count):(Vec<u8>,u32,u32)=db.query_row(
+        "SELECT secrets.payload,
+            (SELECT count(*) FROM nodes b WHERE b.source=n.source AND (b.position,b.id)<(n.position,n.id)),
+            (SELECT count(*) FROM nodes b WHERE b.source=n.source)
+         FROM nodes n JOIN secrets ON secrets.source=n.source WHERE n.id=?",
+        [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+    ).ok()?;
+    let plain = Zeroizing::new(unseal(&payload)?);
+    let (_, body) = std::str::from_utf8(&plain).ok()?.split_once('\n')?;
+    let mut records = body.lines().map(str::trim).filter(|s| !s.is_empty());
+    if records.clone().count() != count as usize {
+        return None;
+    }
+    Some(Zeroizing::new(records.nth(index as usize)?.to_owned()))
+}
+
 pub fn save(db: &mut Connection, catalog: &Catalog) -> Result<()> {
     let tx = db.transaction()?;
     tx.execute(

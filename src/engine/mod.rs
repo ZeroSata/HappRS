@@ -3,8 +3,9 @@ pub mod config;
 pub mod mock;
 mod process;
 mod simulation;
-pub use process::ProcessEngine;
-pub use simulation::Simulation;
+pub use process::{ProcessEngine, isolated};
+pub use simulation::SessionWorker;
+pub type Simulation = SessionWorker;
 
 use crate::session::Attempt;
 use std::fmt;
@@ -19,6 +20,11 @@ pub enum Health {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EngineError {
     Config(config::ConfigError),
+    Integrity,
+    Proxy,
+    Journal,
+    Occupied,
+    Profile,
     Busy,
     Spawn,
     Protocol,
@@ -31,6 +37,11 @@ impl fmt::Display for EngineError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
             Self::Config(err) => return err.fmt(out),
+            Self::Integrity => "Нужен проверенный xray.exe v26.12.22 рядом с HappRS.",
+            Self::Proxy => "Не удалось применить прокси Windows или его настройки изменены извне.",
+            Self::Journal => "Проверьте журнал восстановления прокси. Повторите восстановление.",
+            Self::Occupied => "Порт 10808 или 10809 занят. Освободите его и повторите.",
+            Self::Profile => "Не удалось прочитать защищённый профиль. Обновите каталог.",
             Self::Busy => "Уже запущен другой сеанс.",
             Self::Spawn => "Не удалось запустить процесс. Проверьте сборку и повторите.",
             Self::Protocol => "Ядро не подтвердило готовность. Проверьте версию.",

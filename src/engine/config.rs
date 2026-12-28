@@ -56,6 +56,9 @@ impl ValidatedConfig {
         if raw.chars().any(char::is_whitespace) {
             return Err(Invalid);
         }
+        if !raw.to_ascii_lowercase().starts_with("vless://") {
+            return Err(Unsupported);
+        }
         let url = import::parse_uri(raw).ok_or(Invalid)?;
         let check = Self::check_options(&url);
         let uri = Zeroizing::new(String::from(url));
@@ -109,6 +112,39 @@ impl ValidatedConfig {
         }
         Ok(())
     }
+    /// Construct a fresh allowlisted configuration. Never forward provider JSON.
+    pub fn xray_json(&self) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
+        use serde_json::json;
+        let u = import::parse_uri(&self._uri).ok_or(ConfigError::Invalid)?;
+        let field = |key: &str, default: &str| {
+            u.query_pairs()
+                .find(|(k, _)| k == key)
+                .map_or_else(|| default.to_owned(), |(_, v)| v.into_owned())
+        };
+        let address = u
+            .host_str()
+            .ok_or(ConfigError::Invalid)?
+            .trim_matches(['[', ']']);
+        let ports = self.attempt.ports;
+        let config = json!({
+            "log":{"loglevel":"none","access":"none","error":"none"},
+            "inbounds":[
+                {"tag":"socks","listen":"127.0.0.1","port":ports.socks.port(),"protocol":"socks","settings":{"auth":"noauth","udp":false}},
+                {"tag":"http","listen":"127.0.0.1","port":ports.http.port(),"protocol":"http","settings":{}}
+            ],
+            "outbounds":[{"tag":"proxy","protocol":"vless",
+                "settings":{"address":address,"port":u.port().ok_or(ConfigError::Invalid)?,
+                    "id":u.username(),"encryption":"none","flow":field("flow","")},
+                "streamSettings":{"network":"tcp","security":"reality","realitySettings":{
+                    "serverName":field("sni",""),"fingerprint":field("fp","chrome"),
+                    "password":field("pbk",""),"shortId":field("sid","")
+                }}
+            }]
+        });
+        serde_json::to_vec(&config)
+            .map(Zeroizing::new)
+            .map_err(|_| ConfigError::Invalid)
+    }
     pub fn attempt(&self) -> Attempt {
         self.attempt
     }
@@ -141,6 +177,34 @@ mod tests {
         assert_eq!(config.attempt(), a);
         assert!(!config._uri.contains("LABEL"));
         assert!(ValidatedConfig::parse(a, &SAMPLE.replace("node.invalid", "[::1]")).is_ok());
+    }
+    #[test]
+    fn xray_only_contains_validated_settings() {
+        let c = ValidatedConfig::parse(
+            attempt(),
+            &format!("{SAMPLE}&fp=firefox&sid=1234&flow=xtls-rprx-vision#PRIVATE"),
+        )
+        .unwrap();
+        let data = c.xray_json().unwrap();
+        assert!(!String::from_utf8_lossy(&data).contains("PRIVATE"));
+        let v: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        let out = &v["outbounds"][0];
+        assert_eq!(
+            out["streamSettings"]["realitySettings"]["fingerprint"],
+            "firefox"
+        );
+        assert_eq!(out["streamSettings"]["realitySettings"]["shortId"], "1234");
+        assert_eq!(out["settings"]["flow"], "xtls-rprx-vision");
+        assert_eq!(v["inbounds"][0]["port"], 10808);
+        assert_eq!(v["inbounds"][1]["port"], 10809);
+        assert!(
+            v["inbounds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v["listen"] == "127.0.0.1")
+        );
+        assert_eq!(v["outbounds"].as_array().unwrap().len(), 1);
     }
     #[test]
     fn malformed_parameters_do_not_pass() {

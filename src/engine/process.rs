@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn isolated(command: &mut CommandWrap) {
+pub fn isolated(command: &mut CommandWrap) {
     #[cfg(windows)]
     {
         use process_wrap::std::{CreationFlags, JobObject};
@@ -32,7 +32,7 @@ struct Running {
     started: Instant,
 }
 
-/// The only adapter in this build speaks the autonomous mock protocol.
+/// Autonomous test process.
 pub struct ProcessEngine {
     binary: PathBuf,
     scenario: Scenario,

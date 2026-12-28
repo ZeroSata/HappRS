@@ -1,5 +1,4 @@
-//! Autonomous demo only. Ready and Connected emulate both session callbacks.
-//! Neither callback saves or applies any system setting.
+//! Shared worker for the demo and the Xray adapter. Cleanup precedes every restart.
 use super::{Engine, EngineError, Health};
 use crate::session::{Attempt, Effect, Event, Phase, Session};
 use std::{
@@ -40,7 +39,7 @@ fn supervise(
             .is_ok()
     };
     let mut run = || -> Result<(), EngineError> {
-        if commands.try_recv().is_ok() {
+        if !matches!(commands.try_recv(), Err(mpsc::TryRecvError::Empty)) {
             return Ok(());
         }
         core.launch(attempt)?;
@@ -92,12 +91,12 @@ fn supervise(
 }
 
 #[derive(Default)]
-pub struct Simulation {
+pub struct SessionWorker {
     task: Option<Task>,
     error: Option<EngineError>,
 }
 
-impl Simulation {
+impl SessionWorker {
     pub fn error(&self) -> Option<EngineError> {
         self.error
     }
@@ -121,7 +120,7 @@ impl Simulation {
         let (commands, rx) = mpsc::channel();
         let (tx, notices) = mpsc::channel();
         let handle = thread::Builder::new()
-            .name("demo-session".into())
+            .name("happrs-session".into())
             .spawn(move || supervise(core, a, rx, tx));
         let Ok(handle) = handle else {
             self.error = Some(EngineError::Worker);
@@ -172,7 +171,7 @@ impl Simulation {
         }
     }
 }
-impl Drop for Simulation {
+impl Drop for SessionWorker {
     fn drop(&mut self) {
         if let Some(t) = self.task.take() {
             drop(t.commands);
