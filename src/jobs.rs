@@ -24,7 +24,9 @@ impl Job {
             _ => None,
         };
         self.spawn(false, source, move |db, stop| {
-            subscriptions::update(db, req, stop, platform::protect, subscriptions::fetch)
+            subscriptions::update(db, req, stop, platform::protect, |address| {
+                subscriptions::fetch(address, stop).map_err(|e| e.to_string())
+            })
         })
     }
     pub fn edit(

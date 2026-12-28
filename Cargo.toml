@@ -12,7 +12,9 @@ wgpu = { version = "30.0.2", optional = true, default-features = false, features
 process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop", "process-group"] }
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "clipboard", "x11"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "native-tls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
+tokio = { version = "1", features = ["rt", "time"] }
+native-tls = "0.2"
 url = "2.5.9"
 percent-encoding = "2.3.2"
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }

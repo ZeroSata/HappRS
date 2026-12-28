@@ -5,10 +5,10 @@ use crate::{
 use rusqlite::{Connection, params};
 use std::{
     collections::HashMap,
-    io::Read,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
 };
+mod download;
+pub use download::{DownloadError, fetch};
 
 pub enum Request {
     Add {
@@ -20,41 +20,6 @@ pub enum Request {
 }
 type Result<T> = std::result::Result<T, String>;
 const DB: &str = "Ошибка базы каталога";
-const NETWORK: &str = "Не удалось загрузить список. Проверьте адрес и сеть";
-pub fn fetch(address: &str) -> Result<(String, Metadata)> {
-    let client = reqwest::blocking::Client::builder()
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|_| NETWORK)?;
-    let response = client.get(address).send().map_err(|_| NETWORK)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(NETWORK.into());
-    }
-    let mut usage = import::usage(
-        response
-            .headers()
-            .get("subscription-userinfo")
-            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
-            .unwrap_or(""),
-    );
-    let header = |name: &str| std::str::from_utf8(response.headers().get(name)?.as_bytes()).ok();
-    usage.hours = header("profile-update-interval")
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0);
-    usage.notice = header("announce").and_then(import::announcement);
-    let mut body = String::new();
-    response
-        .take(import::LIMIT as u64 + 1)
-        .read_to_string(&mut body)
-        .map_err(|_| NETWORK)?;
-    if body.len() > import::LIMIT {
-        return Err("Ответ превышает 2 МиБ".into());
-    }
-    Ok((body, usage))
-}
-
 pub fn update(
     db: &mut Connection,
     request: Request,
@@ -62,6 +27,9 @@ pub fn update(
     protect: impl Fn(&[u8], bool) -> Result<Vec<u8>>,
     get: impl FnOnce(&str) -> Result<(String, Metadata)>,
 ) -> Result<Catalog> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(DownloadError::Cancelled.to_string());
+    }
     let mut previous = HashMap::new();
     let mut refresh = None;
     let (name, address, local) = match request {
@@ -240,7 +208,7 @@ mod tests {
                 Request::Refresh(1),
                 &AtomicBool::new(false),
                 |bytes, _| Ok(bytes.to_vec()),
-                |_| Err(NETWORK.into())
+                |_| Err(DownloadError::Network.to_string())
             )
             .is_err()
         );
