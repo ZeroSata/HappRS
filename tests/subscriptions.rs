@@ -211,24 +211,57 @@ fn protected_selection_follows_id_and_fails_closed() {
 
 #[test]
 fn xray_switch_uses_selected_reality_profile_after_refresh() {
+    check_reality_switch(|n| {
+        format!(
+            "vless://00000000-0000-4000-8000-{n:012}@node{n}.invalid:443?security=reality&type=tcp&encryption=none&pbk={}&sni=host{n}.invalid&sid={n:02}&fp=chrome&flow=xtls-rprx-vision#Same",
+            "A".repeat(43)
+        )
+    });
+}
+
+#[test]
+fn xray_switch_uses_selected_json_outbound_after_refresh() {
+    check_reality_switch(|n| {
+        serde_json::json!({"remarks":"Same","outbounds":[{
+            "protocol":"vless",
+            "settings":{"vnext":[{"address":format!("node{n}.invalid"),"port":443,
+                "users":[{"id":format!("00000000-0000-4000-8000-{n:012}")}]}]},
+            "streamSettings":{"network":"tcp","security":"reality","realitySettings":{
+                "publicKey":"A".repeat(43),"serverName":format!("host{n}.invalid"),
+                "shortId":format!("{n:02}")
+            }}
+        }]})
+        .to_string()
+    });
+}
+
+fn check_reality_switch(profile: impl Fn(u8) -> String) {
     use happrs::{
         engine::config::ValidatedConfig,
         session::{Effect, Session},
     };
     let mut db = memory();
-    let profile = |n: u8| {
-        format!(
-            "vless://00000000-0000-4000-8000-{n:012}@node{n}.invalid:443?security=reality&type=tcp&encryption=none&pbk={}&sni=host{n}.invalid&sid={n:02}&fp=chrome&flow=xtls-rprx-vision#Same",
-            "A".repeat(43)
-        )
+    let list = |a, b, extra: bool| {
+        let mut rows = vec![profile(a), profile(b)];
+        if extra {
+            rows.insert(1, node(3));
+        }
+        if rows[0].starts_with('{') {
+            if extra {
+                rows[1] = serde_json::to_string(&rows[1]).unwrap();
+            }
+            format!("[{}]", rows.join(","))
+        } else {
+            rows.join("\n")
+        }
     };
-    let first = run(&mut db, add(), &format!("{}\n{}", profile(1), profile(2))).unwrap();
+    let first = run(&mut db, add(), &list(1, 2, false)).unwrap();
     let nodes = &first.groups[0].nodes;
     let ids = [nodes[0].id, nodes[1].id];
     let refreshed = run(
         &mut db,
         Request::Refresh(first.groups[0].id),
-        &format!("{}\n{}\n{}", profile(2), node(3), profile(1)),
+        &list(2, 1, true),
     )
     .unwrap();
     assert_eq!(refreshed.groups[0].nodes[0].id, ids[1]);
