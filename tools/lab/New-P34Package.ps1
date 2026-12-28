@@ -1,0 +1,47 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+Push-Location "$PSScriptRoot\..\.."
+$previous = $env:RUSTFLAGS
+try {
+    $head = git rev-parse --short HEAD
+    if ($LASTEXITCODE -or $head -notmatch '^[a-f0-9]{7,40}$') { throw 'Missing commit' }
+    $dirty = git status --porcelain -- src tests Cargo.toml Cargo.lock build.rs assets
+    if ($LASTEXITCODE -or $dirty) { throw 'Uncommitted Rust sources' }
+    $tag = "P34-$head-$(Get-Date -Format yyyyMMddHHmmss)"
+    $dest = (New-Item -ItemType Directory -Path "target\vm-lab\Builds\$tag").FullName
+    $archive = "target\vm-lab\Xray-windows-64-v26.12.22.zip"
+    if ((Get-FileHash $archive).Hash -ne '911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d') { throw 'Unexpected Xray archive' }
+    tar -xf $archive -C $dest xray.exe LICENSE
+    if ($LASTEXITCODE) { throw 'Archive extraction failed' }
+    $core = (Get-FileHash "$dest\xray.exe").Hash
+    if ($core -ne 'ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb') { throw 'Core mismatch' }
+    $triple = 'x86_64-pc-windows-msvc'
+    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    $options = @('--locked','--bin','happrs','--target',$triple,'--features','vm-renderer')
+    cargo build @options
+    if ($LASTEXITCODE) { throw 'Build failed' }
+    $messages = cargo test @options --no-run --message-format json
+    if ($LASTEXITCODE) { throw 'Test build failed' }
+    $test = @($messages | ForEach-Object { ConvertFrom-Json $_ } | Where-Object {
+        $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'happrs' -and $_.profile.test -and $_.executable
+    })
+    if ($test.Count -ne 1) { throw 'Test executable missing' }
+    Copy-Item -LiteralPath $test[0].executable -Destination "$dest\p34-tests.exe"
+    Copy-Item -LiteralPath "target\$triple\debug\happrs.exe",'assets\LICENSE-circle-flags','assets\LICENSE-lucide' -Destination $dest
+    $appHash = (Get-FileHash "$dest\happrs.exe").Hash
+    $testHash = (Get-FileHash "$dest\p34-tests.exe").Hash
+    $source = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Guest.cs"
+    $version = (Select-String '^version = "([0-9.]+)"' Cargo.toml).Matches[0].Groups[1].Value
+    $source.Replace('@APP@',$appHash).Replace('@TEST@',$testHash).Replace('@TAG@',$tag).Replace('@CORE@',$core).Replace('@VERSION@',$version) |
+        Set-Content -Encoding UTF8 "$dest\guest.cs"
+    & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"
+    if ($LASTEXITCODE) { throw 'Guest launcher build failed' }
+    $files = Get-ChildItem -LiteralPath $dest -File | Where-Object Extension -ne '.cs'
+    $files | ForEach-Object { "$( (Get-FileHash -LiteralPath $_.FullName).Hash ) $($_.Name)" } | Set-Content -Encoding ASCII "$dest\manifest.txt"
+    Write-Output $dest
+} finally {
+    $env:RUSTFLAGS = $previous
+    Pop-Location
+}

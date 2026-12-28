@@ -1,0 +1,104 @@
+// Compile as a Windows .NET Framework console application during packaging.
+// Only status codes and synthetic results go to the console.
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32;
+
+class P34Guest {
+    static readonly string Root = @"C:\HappRS-Lab\@TAG@";
+    static string Verify(string file, string expected) {
+        string path = Path.Combine(Root, file);
+        using (var sha = SHA256.Create())
+        using (var stream = File.OpenRead(path)) {
+            if (BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "") != expected)
+                throw new InvalidDataException();
+        }
+        return path;
+    }
+    static bool Check(string label, string url, IWebProxy proxy, bool agent, string marker) {
+        try {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Proxy = proxy;
+            req.AllowAutoRedirect = false;
+            req.KeepAlive = false;
+            req.Timeout = req.ReadWriteTimeout = 12000;
+            if (agent) req.UserAgent = "HappRS/@VERSION@";
+            using (var res = (HttpWebResponse)req.GetResponse()) {
+                var chunk = new char[16384];
+                using (var reader = new StreamReader(res.GetResponseStream())) {
+                    var count = reader.ReadBlock(chunk, 0, chunk.Length);
+                    bool ok = (int)res.StatusCode == 200 && count > 0 &&
+                        new string(chunk, 0, count).Contains(marker);
+                    Console.WriteLine("{0}: HTTP {1}, expected body {2}", label, (int)res.StatusCode, ok);
+                    return ok;
+                }
+            }
+        } catch (WebException e) {
+            using (var r = e.Response as HttpWebResponse) {
+                Console.WriteLine("{0}: {1} {2}", label, e.Status, r == null ? "" : "HTTP " + (int)r.StatusCode);
+            }
+            return false;
+        }
+    }
+    static int Run() {
+        if (!Object.Equals(Registry.GetValue(
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters",
+            "VirtualMachineName", null), "HappRS-P3")) {
+            Console.WriteLine("Only for HappRS-P3."); return 1;
+        }
+        string app = Verify("happrs.exe", "@APP@");
+        string tests = Verify("p34-tests.exe", "@TEST@");
+        Verify("xray.exe", "@CORE@");
+        Console.WriteLine("HappRS @TAG@ | SHA256 OK | HTTPS TLS 1.2");
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        var check = new ProcessStartInfo(tests, "--ignored --exact xray::lab::p34_guest");
+        check.UseShellExecute = false;
+        check.WorkingDirectory = Root;
+        check.EnvironmentVariables["HAPPRS_GUEST_CHECK"] = "HappRS-P3";
+        using (var test = Process.Start(check)) {
+            test.WaitForExit();
+            if (test.ExitCode != 0) {
+                Console.WriteLine("Check failed. Re-open HappRS for proxy recovery.");
+                return 2;
+            }
+        }
+        Console.WriteLine("Core + guest proxy + recovery OK");
+        const string ms = "https://www.microsoft.com/";
+        const string example = "https://example.com/";
+        const string body = "Example Domain";
+        Check("Microsoft system, no UA", ms, WebRequest.GetSystemWebProxy(), false, "");
+        Check("Microsoft direct, no UA", ms, null, false, "");
+        Check("Microsoft direct, HappRS", ms, null, true, "");
+        bool direct = Check("Control direct", example, null, true, body);
+        if (!direct) { Console.WriteLine("Direct control unavailable. Route not verified."); return 3; }
+        var start = new ProcessStartInfo(app, "--wgpu --xray");
+        start.UseShellExecute = false;
+        start.WorkingDirectory = Root;
+        using (var client = Process.Start(start)) {
+            Console.WriteLine("Import only inside HappRS. Select VLESS TCP REALITY and click power.");
+            Console.WriteLine("Press Enter here to check after connecting or switching. Close HappRS to finish.");
+            while (!client.HasExited) {
+                if (!Console.KeyAvailable) { System.Threading.Thread.Sleep(300); continue; }
+                if (Console.ReadKey(true).Key != ConsoleKey.Enter) continue;
+                var proxy = WebRequest.GetSystemWebProxy();
+                var uri = new Uri(example);
+                var target = proxy.GetProxy(uri);
+                if (target == null || target.Host != "127.0.0.1" || target.Port != 10809 || proxy.IsBypassed(uri)) {
+                    Console.WriteLine("System HTTP proxy not active for control."); continue;
+                }
+                Check("Control via system proxy", example, proxy, true, body);
+            }
+            Console.WriteLine("HappRS exit {0}", client.ExitCode);
+        }
+        return 0;
+    }
+    static int Main() {
+        try { return Run(); }
+        catch (Exception e) { Console.WriteLine("Lab error: " + e.GetType().Name); return 4; }
+        finally { Console.WriteLine("Press Enter to close."); Console.ReadLine(); }
+    }
+}
