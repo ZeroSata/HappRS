@@ -5,6 +5,7 @@ mod navigation;
 mod panel;
 #[cfg(feature = "vm-renderer")]
 mod probe;
+mod statistics;
 #[cfg(test)]
 mod tests;
 use eframe::egui::*;
@@ -26,6 +27,7 @@ pub struct Client<'a> {
     latency: Latency,
     labels: std::collections::HashMap<i64, flags::Label>,
     session_state: happrs::session::Session,
+    session_clock: statistics::Clock,
     worker: Option<SessionWorker>,
     real: bool,
     #[cfg(feature = "vm-renderer")]
@@ -64,6 +66,7 @@ impl<'a> Client<'a> {
         Self {
             expanded: data.expanded,
             session_state: Default::default(),
+            session_clock: Default::default(),
             worker: None,
             real: false,
             #[cfg(feature = "vm-renderer")]
@@ -169,6 +172,7 @@ impl<'a> Client<'a> {
         if let Some(sim) = &mut self.worker {
             let previous = sim.error();
             sim.poll(&mut self.session_state);
+            self.session_clock.sync(self.session_state.phase());
             if let Some(err) = sim.error()
                 && previous != Some(err)
             {
@@ -267,32 +271,7 @@ impl<'a> Client<'a> {
                             self.data.expanded = self.expanded;
                         }
                     }
-                    2 => {
-                        ScrollArea::vertical().show(&mut content, |ui| {
-                            for (title, labels) in [
-                                ("Сеанс", ["Начало", "Длительность"]),
-                                ("Скорость через прокси", ["Загрузка", "Выгрузка"]),
-                                ("Объём через прокси", ["Получено", "Отправлено"]),
-                                ("Прямой объём", ["Получено", "Отправлено"]),
-                            ] {
-                                ui.strong(title);
-                                Frame::group(ui.style()).show(ui, |ui| {
-                                    for label in labels {
-                                        ui.horizontal(|ui| {
-                                            ui.label(label);
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    ui.weak("Нет данных");
-                                                },
-                                            );
-                                        });
-                                    }
-                                });
-                                ui.add_space(12.);
-                            }
-                        });
-                    }
+                    2 => self.statistics(&mut content),
                     3 => {
                         content.label("Журнал приложения");
                         content.monospace(happrs::diagnostics::START);

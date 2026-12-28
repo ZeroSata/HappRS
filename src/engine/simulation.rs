@@ -1,6 +1,8 @@
 //! Shared worker for the demo and the Xray adapter. Cleanup precedes every restart.
+use super::traffic::Traffic;
 use super::{Engine, EngineError, Health};
 use crate::session::{Attempt, Effect, Event, Phase, Session};
+use std::sync::{Arc, Mutex};
 use std::{
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread::{self, JoinHandle},
@@ -17,6 +19,7 @@ struct Notice {
     error: Option<EngineError>,
 }
 struct Task {
+    traffic: Arc<Mutex<Traffic>>,
     id: u64,
     commands: Sender<Command>,
     notices: Receiver<Notice>,
@@ -28,6 +31,7 @@ fn supervise(
     attempt: Attempt,
     commands: Receiver<Command>,
     notices: Sender<Notice>,
+    traffic: Arc<Mutex<Traffic>>,
 ) {
     let report = |event, error| {
         notices
@@ -44,6 +48,7 @@ fn supervise(
         }
         core.launch(attempt)?;
         let mut last = Health::Starting;
+        let mut next = Instant::now();
         loop {
             let current = core.poll()?;
             if current != last {
@@ -56,6 +61,14 @@ fn supervise(
                     break;
                 }
                 last = current;
+            }
+            if current == Health::Connected && Instant::now() >= next {
+                let counters = core.counters();
+                let now = Instant::now();
+                if let Ok(mut stats) = traffic.lock() {
+                    stats.update(now, counters);
+                }
+                next = now + Duration::from_secs(1);
             }
             let delay = if current == Health::Connected {
                 200
@@ -97,6 +110,12 @@ pub struct SessionWorker {
 }
 
 impl SessionWorker {
+    pub fn traffic(&self) -> Traffic {
+        self.task
+            .as_ref()
+            .and_then(|task| task.traffic.lock().ok().map(|t| *t))
+            .unwrap_or_default()
+    }
     pub fn error(&self) -> Option<EngineError> {
         self.error
     }
@@ -119,9 +138,11 @@ impl SessionWorker {
         self.error = None;
         let (commands, rx) = mpsc::channel();
         let (tx, notices) = mpsc::channel();
+        let traffic = Arc::new(Mutex::new(Traffic::default()));
+        let samples = Arc::clone(&traffic);
         let handle = thread::Builder::new()
             .name("happrs-session".into())
-            .spawn(move || supervise(core, a, rx, tx));
+            .spawn(move || supervise(core, a, rx, tx, samples));
         let Ok(handle) = handle else {
             self.error = Some(EngineError::Worker);
             session.handle(a.id, Event::Failed, Instant::now());
@@ -129,6 +150,7 @@ impl SessionWorker {
             return Err(EngineError::Worker);
         };
         self.task = Some(Task {
+            traffic,
             id: a.id,
             commands,
             notices,

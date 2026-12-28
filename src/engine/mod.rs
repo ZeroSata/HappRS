@@ -3,6 +3,7 @@ pub mod config;
 pub mod mock;
 mod process;
 mod simulation;
+pub mod traffic;
 pub use process::{ProcessEngine, isolated};
 pub use simulation::SessionWorker;
 pub type Simulation = SessionWorker;
@@ -56,5 +57,8 @@ impl std::error::Error for EngineError {}
 pub trait Engine: Send + 'static {
     fn launch(&mut self, attempt: Attempt) -> Result<(), EngineError>;
     fn poll(&mut self) -> Result<Health, EngineError>;
+    fn counters(&self) -> traffic::Counters {
+        traffic::Counters::default()
+    }
     fn stop(&mut self) -> Result<(), EngineError>;
 }

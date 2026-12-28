@@ -121,6 +121,16 @@ impl ValidatedConfig {
     }
     /// Construct a fresh allowlisted configuration. Never forward provider JSON.
     pub fn xray_json(&self) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
+        self.serialize(None)
+    }
+    pub fn with_metrics(&self, port: u16) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
+        let ports = self.attempt.ports;
+        if [0, ports.http.port(), ports.socks.port()].contains(&port) {
+            return Err(ConfigError::Ports);
+        }
+        self.serialize(Some(port))
+    }
+    fn serialize(&self, metrics: Option<u16>) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
         use serde_json::json;
         let u = import::parse_uri(&self._uri).ok_or(ConfigError::Invalid)?;
         let field = |key: &str, default: &str| {
@@ -133,7 +143,7 @@ impl ValidatedConfig {
             .ok_or(ConfigError::Invalid)?
             .trim_matches(['[', ']']);
         let ports = self.attempt.ports;
-        let config = json!({
+        let mut config = json!({
             "log":{"loglevel":"none","access":"none","error":"none"},
             "inbounds":[
                 {"tag":"socks","listen":"127.0.0.1","port":ports.socks.port(),"protocol":"socks","settings":{"auth":"noauth","udp":false}},
@@ -148,6 +158,12 @@ impl ValidatedConfig {
                 }}
             }]
         });
+        if let Some(port) = metrics {
+            config["metrics"] = json!({"listen":format!("127.0.0.1:{port}")});
+            config["stats"] = json!({});
+            config["policy"] =
+                json!({"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}});
+        }
         serde_json::to_vec(&config)
             .map(Zeroizing::new)
             .map_err(|_| ConfigError::Invalid)

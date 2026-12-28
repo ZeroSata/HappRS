@@ -1,5 +1,6 @@
 // Windows adapter for the real core.
 use crate::platform::{self, proxy::Lease, wininet};
+use happrs::engine::traffic::{Bytes, Counters};
 use happrs::{
     engine::{Engine, EngineError as Error, Health, config::ValidatedConfig, isolated},
     session::{Attempt, Ports},
@@ -43,6 +44,7 @@ fn verified(file: &Path) -> Option<File> {
 struct Core {
     child: Box<dyn ChildWrapper>,
     ports: Ports,
+    metrics: u16,
     started: Instant,
 }
 impl Core {
@@ -52,7 +54,9 @@ impl Core {
         for addr in [ports.socks, ports.http] {
             let _probe = TcpListener::bind(addr).map_err(|_| Error::Occupied)?;
         }
-        let bytes = config.xray_json().map_err(Error::Config)?;
+        let metrics = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Error::Occupied)?;
+        let port = metrics.local_addr().map_err(|_| Error::Occupied)?.port();
+        let bytes = config.with_metrics(port).map_err(Error::Config)?;
         let mut command = CommandWrap::with_new(path, |cmd| {
             cmd.args(["run", "-config", "stdin:", "-format", "json"])
                 .stdin(Stdio::piped())
@@ -60,6 +64,7 @@ impl Core {
                 .stderr(Stdio::null());
         });
         isolated(&mut command);
+        drop(metrics);
         let mut child = command.spawn().map_err(|_| Error::Spawn)?;
         child
             .stdin()
@@ -70,6 +75,7 @@ impl Core {
         Ok(Self {
             child,
             ports,
+            metrics: port,
             started: Instant::now(),
         })
     }
@@ -84,6 +90,37 @@ impl Core {
             self.child.id(),
             [self.ports.socks.port(), self.ports.http.port()],
         )
+    }
+    fn sample(&self) -> Option<Counters> {
+        if !wininet::owns(self.child.id(), [self.metrics]).ok()? {
+            return None;
+        }
+        let deadline = Instant::now() + Duration::from_millis(250);
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], self.metrics));
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(100)).ok()?;
+        stream
+            .set_write_timeout(Some(Duration::from_millis(50)))
+            .ok()?;
+        // HTTP/1.0 requests a close-delimited response without chunk framing.
+        stream
+            .write_all(b"GET /debug/vars HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .ok()?;
+        let mut response = Vec::new();
+        let mut buf = [0; 4096];
+        loop {
+            stream
+                .set_read_timeout(Some(deadline.checked_duration_since(Instant::now())?))
+                .ok()?;
+            let n = stream.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            if response.len() + n > 128 * 1024 {
+                return None;
+            }
+            response.extend_from_slice(&buf[..n]);
+        }
+        parse_metrics(&response)
     }
     fn ready(&mut self) -> Result<bool, Error> {
         self.alive()?;
@@ -126,6 +163,24 @@ impl Core {
         Ok(())
     }
 }
+fn parse_metrics(response: &[u8]) -> Option<Counters> {
+    let (headers, body) = std::str::from_utf8(response).ok()?.split_once("\r\n\r\n")?;
+    if headers.split_whitespace().nth(1)? != "200" {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_str(body).ok()?;
+    let read = |tag: &str| {
+        let v = &json["stats"]["outbound"][tag];
+        Some(Bytes {
+            down: v["downlink"].as_u64()?,
+            up: v["uplink"].as_u64()?,
+        })
+    };
+    Some(Counters {
+        proxy: read("proxy"),
+        direct: read("direct"),
+    })
+}
 #[derive(Default)]
 pub struct Xray {
     lease: Option<Lease>,
@@ -134,6 +189,12 @@ pub struct Xray {
     checked: Option<Instant>,
 }
 impl Engine for Xray {
+    fn counters(&self) -> Counters {
+        self.core
+            .as_ref()
+            .and_then(Core::sample)
+            .unwrap_or_default()
+    }
     fn launch(&mut self, attempt: Attempt) -> Result<(), Error> {
         if self.lease.is_some() || self.core.is_some() {
             return Err(Error::Busy);
@@ -217,6 +278,19 @@ mod tests {
         assert!(verified(&std::env::current_exe().unwrap()).is_none());
     }
     #[test]
+    fn stats_keep_directions_and_missing_tags_separate() {
+        let stats=parse_metrics(b"HTTP/1.0 200 OK\r\n\r\n{\"stats\":{\"outbound\":{\"proxy\":{\"uplink\":12,\"downlink\":20},\"direct\":{\"downlink\":1,\"uplink\":0}}}}").unwrap();
+        assert_eq!(stats.proxy, Some(Bytes { up: 12, down: 20 }));
+        assert_eq!(stats.direct, Some(Bytes { up: 0, down: 1 }));
+        assert!(parse_metrics(b"HTTP/1.0 403 Forbidden\r\n\r\n{}").is_none());
+        assert!(
+            parse_metrics(b"HTTP/1.0 200 OK\r\n\r\n{}")
+                .unwrap()
+                .proxy
+                .is_none()
+        );
+    }
+    #[test]
     #[ignore = "requires the pinned Xray binary, loopback only"]
     fn real_core_local_only() {
         let path = std::env::current_dir()
@@ -245,6 +319,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50))
         }
         assert!(core.owns().unwrap());
+        let counts = core.sample().expect("local counters");
+        assert_eq!(counts.proxy, Some(Bytes::default()));
+        assert_eq!(counts.direct, None);
         core.terminate().unwrap();
         assert_eq!(core.alive(), Err(Error::Exited));
         core.terminate().unwrap();

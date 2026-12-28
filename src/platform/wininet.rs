@@ -105,7 +105,7 @@ impl Backend for Windows {
 }
 
 /// Read the IPv4 listener table as DWORDs, without dereferencing a variable-length struct.
-pub fn owns(pid: u32, ports: [u16; 2]) -> Result<bool, Error> {
+pub fn owns<const N: usize>(pid: u32, ports: [u16; N]) -> Result<bool, Error> {
     let mut buffer = vec![0u32; 1024];
     for _ in 0..4 {
         let mut size = (buffer.len() * 4) as u32;
