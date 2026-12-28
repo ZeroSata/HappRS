@@ -133,11 +133,12 @@ async fn download(client: Client, address: &str) -> Response {
             _ => return Err(Invalid),
         }
     }
-    let mut meta = import::usage(header("subscription-userinfo").unwrap_or(""));
-    meta.hours = header("profile-update-interval")
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0);
-    meta.notice = header("announce").and_then(import::announcement);
+    let mut meta = Metadata::default();
+    for key in import::FIELDS {
+        if let Some(v) = header(key) {
+            import::apply_metadata(&mut meta, key, v)
+        }
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if chunk.len() > LIMIT - bytes.len() {

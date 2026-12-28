@@ -153,6 +153,7 @@ PRAGMA user_version=2;",
                             .and_then(|bytes| protect(&bytes, false).ok())
                             .and_then(|s| String::from_utf8(s).ok())
                     },
+                    ..Default::default()
                 },
                 remote: row.get(5)?,
             });

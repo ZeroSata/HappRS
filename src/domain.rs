@@ -1,5 +1,9 @@
-#[derive(Default, Debug, PartialEq)]
+#[derive(Default, PartialEq)]
 pub struct Metadata {
+    pub title: Option<String>,
+    pub announce_url: Option<String>,
+    pub support_url: Option<String>,
+    pub web_url: Option<String>,
     pub updated: Option<String>,
     pub used: Option<u64>,
     pub limit: Option<u64>,
@@ -8,6 +12,28 @@ pub struct Metadata {
     pub date: Option<String>,
     pub hours: Option<u32>,
     pub notice: Option<String>,
+}
+// Provider text and URLs must not appear in debug diagnostics.
+impl std::fmt::Debug for Metadata {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Metadata").finish_non_exhaustive()
+    }
+}
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    pub imported: usize,
+    pub damaged: usize,
+    pub unsupported: usize,
+    pub duplicates: usize,
+}
+impl std::fmt::Display for Counts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Добавлено {} · повреждено {} · не поддерживается {} · повторов {}",
+            self.imported, self.damaged, self.unsupported, self.duplicates
+        )
+    }
 }
 #[derive(Default)]
 pub struct Catalog {
