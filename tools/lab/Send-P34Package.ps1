@@ -12,7 +12,9 @@ function Write-DeliveryStatus([string]$Message) {
 }
 try {
     $launcher = "HappRS-$Tag.exe"
+    $links = "HappRS-Links-$Tag.exe"
     $files = @('happrs.exe','p34-tests.exe','xray.exe','LICENSE','LICENSE-circle-flags','LICENSE-lucide',$launcher)
+    if (Test-Path -LiteralPath "$package\$links") { $files += $links }
     $manifest = Get-Content -LiteralPath "$package\manifest.txt"
     foreach ($file in $files) {
         $hash = (Get-FileHash -LiteralPath "$package\$file").Hash
@@ -42,7 +44,7 @@ try {
             Start-Sleep -Seconds 6
         }
         foreach ($file in $files) {
-            $to = if ($file -eq $launcher) { "C:\Users\Public\Desktop\$launcher" } else { "C:\HappRS-Lab\$Tag\$file" }
+            $to = if ($file -in @($launcher,$links)) { "C:\Users\Public\Desktop\$file" } else { "C:\HappRS-Lab\$Tag\$file" }
             Copy-VMFile -VM $vm -SourcePath "$package\$file" -DestinationPath $to -FileSource Host -CreateFullPath
             Write-DeliveryStatus "Copied $file"
         }

@@ -75,7 +75,7 @@ class P34Guest {
         Check("Microsoft direct, HappRS", ms, null, true, "");
         bool direct = Check("Control direct", example, null, true, body);
         if (!direct) { Console.WriteLine("Direct control unavailable. Route not verified."); return 3; }
-        var start = new ProcessStartInfo(app, "--wgpu --xray");
+        var start = new ProcessStartInfo(app, "--wgpu --xray --listen-links");
         start.UseShellExecute = false;
         start.WorkingDirectory = Root;
         using (var client = Process.Start(start)) {

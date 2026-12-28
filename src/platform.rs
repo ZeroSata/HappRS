@@ -1,4 +1,6 @@
 #[cfg(windows)]
+pub mod links;
+#[cfg(windows)]
 pub mod proxy;
 #[cfg(windows)]
 #[allow(unsafe_code)] // Only this module crosses Win32's raw FFI boundary.

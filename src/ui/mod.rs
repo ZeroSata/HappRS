@@ -31,6 +31,8 @@ pub struct Client<'a> {
     add: bool,
     paste: bool,
     form_open: bool,
+    links: Option<std::sync::mpsc::Receiver<zeroize::Zeroizing<String>>>,
+    from_browser: bool,
     restore_focus: Option<Id>,
     show_error: bool,
     dialog: Option<dialogs::Edit>,
@@ -68,6 +70,8 @@ impl<'a> Client<'a> {
             add: false,
             paste: false,
             form_open: false,
+            links: None,
+            from_browser: false,
             restore_focus: None,
             show_error: false,
             dialog: None,
@@ -96,6 +100,31 @@ impl<'a> Client<'a> {
             self.worker = Some(SessionWorker::default());
         }
     }
+    #[cfg(any(windows, test))]
+    pub fn listen(&mut self, links: std::sync::mpsc::Receiver<zeroize::Zeroizing<String>>) {
+        self.links = Some(links);
+    }
+
+    fn poll_link(&mut self) {
+        if self.demo || self.closing || self.add || self.dialog.is_some() || self.submitting {
+            return;
+        }
+        let Some(link) = self.links.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+            return;
+        };
+        self.page = 0;
+        self.remote = true;
+        self.add = true;
+        self.paste = false;
+        self.reveal = false;
+        self.from_browser = true;
+        self.form_error.clear();
+        match happrs::subscriptions::browser_subscription(&link) {
+            Ok(mut address) => self.input = std::mem::take(&mut *address),
+            Err(message) => self.form_error = message.to_owned(),
+        }
+    }
+
     fn draw(&mut self, ui: &mut Ui) {
         if let Some(message) = self.job.poll(self.data) {
             match message {
@@ -135,6 +164,9 @@ impl<'a> Client<'a> {
             }
         }
         let close_requested = ui.input(|i| i.viewport().close_requested());
+        if !close_requested {
+            self.poll_link();
+        }
         if self.labels.is_empty() {
             for n in self.data.groups.iter().flat_map(|g| &g.nodes) {
                 self.labels

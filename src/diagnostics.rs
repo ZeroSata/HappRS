@@ -2,6 +2,7 @@ use std::{fmt, io::Write};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Failure {
+    Link,
     Window,
     Renderer,
     Mode,
@@ -11,6 +12,7 @@ pub enum Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Link => f.write_str("Не удалось передать ссылку. Проверьте окно HappRS и повторите попытку."),
             Self::Mode => f.write_str("Раздельные режимы запуска — --demo --simulate и --xray для Windows."),
             Self::Recovery=>f.write_str("Не удалось восстановить прокси. Закройте другие сеансы HappRS и повторите запуск."),
             Self::Storage => {

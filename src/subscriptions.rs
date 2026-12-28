@@ -11,6 +11,63 @@ use zeroize::Zeroizing;
 mod download;
 pub use download::{DownloadError, fetch};
 
+/// Keep the URL byte-for-byte, including encoded path separators and signed queries.
+pub fn subscription_host(address: &str) -> Option<String> {
+    if address.len() > 8192
+        || !address.get(..8)?.eq_ignore_ascii_case("https://")
+        || address
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '"'))
+        || address[8..].split(['/', '?', '#']).next()?.contains('@')
+        || address[8..].starts_with('/')
+    {
+        return None;
+    }
+    let url = url::Url::parse(address).ok()?;
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    Some(url[url::Position::BeforeHost..url::Position::AfterPort].to_owned())
+}
+
+pub fn browser_subscription(link: &str) -> std::result::Result<Zeroizing<String>, &'static str> {
+    const INVALID: &str = "Ожидается ссылка happ://add/ с HTTPS-адресом подписки.";
+    let rest = link
+        .get(7..)
+        .filter(|_| link[..7].eq_ignore_ascii_case("happ://"))
+        .ok_or(INVALID)?;
+    if rest
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("crypt"))
+    {
+        return Err(
+            "Получена зашифрованная ссылка Happ. Нужен обычный HTTPS-адрес подписки от поставщика.",
+        );
+    }
+    let raw = rest
+        .get(4..)
+        .filter(|_| rest[..4].eq_ignore_ascii_case("add/"))
+        .ok_or(INVALID)?;
+    if raw.len() > 3 * 8192 {
+        return Err(INVALID);
+    }
+    let address = Zeroizing::new(
+        if raw
+            .get(..8)
+            .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        {
+            raw.to_owned()
+        } else {
+            percent_encoding::percent_decode_str(raw)
+                .decode_utf8()
+                .map_err(|_| INVALID)?
+                .into_owned()
+        },
+    );
+    subscription_host(&address).ok_or(INVALID)?;
+    Ok(address)
+}
+
 pub enum Request {
     Add {
         name: String,
@@ -91,16 +148,7 @@ pub fn update(
     let (body, headers) = if let Some(body) = local {
         (body, Metadata::default())
     } else {
-        if address.len() > 8192
-            || address.chars().any(char::is_control)
-            || !url::Url::parse(&address).is_ok_and(|u| {
-                u.scheme() == "https"
-                    && u.has_host()
-                    && u.username().is_empty()
-                    && u.password().is_none()
-                    && u.fragment().is_none()
-            })
-        {
+        if subscription_host(&address).is_none() {
             return Err("Нужен адрес HTTPS без логина и фрагмента".into());
         }
         get(&address)?

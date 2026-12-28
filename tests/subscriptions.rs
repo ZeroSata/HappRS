@@ -7,6 +7,45 @@ use happrs::{
 use rusqlite::Connection;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[test]
+fn browser_links_preserve_signed_urls_and_reject_commands() {
+    use happrs::subscriptions::{browser_subscription, subscription_host};
+    let url = "https://example.invalid:8443/path%2Fsub?a=1+2&b=%23TEST";
+    assert_eq!(
+        subscription_host(url).as_deref(),
+        Some("example.invalid:8443")
+    );
+    for raw in [
+        url.to_string(),
+        percent_encoding::utf8_percent_encode(url, percent_encoding::NON_ALPHANUMERIC).to_string(),
+    ] {
+        assert_eq!(
+            *browser_subscription(&format!("HAPP://Add/{raw}")).unwrap(),
+            url
+        );
+    }
+    for raw in [
+        "happ://connect",
+        "happ://routing/add/TEST",
+        "happ://crypt5/TEST",
+        "happ://add/http://example.invalid/TEST",
+        "happ://add/https://a@b/TEST",
+        "happ://add/https://a/#TEST",
+        "happ://add/https%3A%2F%2Fexample.invalid%0ATEST",
+        "happ://add/https://a/TEST\" --demo",
+        "happ://add/https://a\\TEST",
+        "happ://add/https%253A%252F%252Fa",
+        "happ://add/https://",
+        "happ://неверно",
+        "happ://add/https://a/TEST\n",
+        "happ://add/vless://TEST",
+        "other://add/https://example.invalid/TEST",
+    ] {
+        assert!(!browser_subscription(raw).unwrap_err().contains("TEST"));
+    }
+    assert!(browser_subscription(&format!("happ://add/https://a/{}", "a".repeat(8192))).is_err());
+}
+
 fn memory() -> Connection {
     let mut db = Connection::open_in_memory().unwrap();
     storage::load(&mut db, false).unwrap();

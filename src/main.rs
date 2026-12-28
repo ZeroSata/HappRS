@@ -9,6 +9,18 @@ use happrs::storage;
 use std::process::ExitCode;
 
 fn launch() -> Result<(), Failure> {
+    #[cfg(windows)]
+    if std::env::args_os().skip(1).any(|s| s == "--open-url") {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().is_none_or(|a| a != "--open-url") || args.len() != 1 {
+            return Err(Failure::Mode);
+        }
+        let link = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or(Failure::Mode)?;
+        return platform::links::deliver(zeroize::Zeroizing::new(link)).map_err(|_| Failure::Link);
+    }
     let renderer = if std::env::args_os().any(|a| a == "--wgpu") {
         #[cfg(feature = "vm-renderer")]
         {
@@ -30,7 +42,9 @@ fn launch() -> Result<(), Failure> {
     let demo = std::env::args_os().any(|a| a == "--demo");
     let simulate = std::env::args_os().any(|a| a == "--simulate");
     let real = std::env::args_os().any(|a| a == "--xray");
-    if (real && (demo || simulate || !cfg!(windows)))
+    let listen = std::env::args_os().any(|a| a == "--listen-links");
+    if (listen && (!cfg!(windows) || demo))
+        || (real && (demo || simulate || !cfg!(windows)))
         || (simulate && !demo)
         || std::env::args_os().any(|a| a == "--mock-core")
     {
@@ -64,6 +78,10 @@ fn launch() -> Result<(), Failure> {
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
             let mut app = ui::Client::new(state, demo, worker);
+            #[cfg(windows)]
+            if listen {
+                app.listen(platform::links::listen(cc.egui_ctx.clone())?);
+            }
             if simulate {
                 app.enable_simulation();
             }
@@ -93,5 +111,6 @@ fn main() -> ExitCode {
         Err(Failure::Renderer) => ExitCode::from(4),
         Err(Failure::Recovery) => ExitCode::from(6),
         Err(Failure::Mode) => ExitCode::from(5),
+        Err(Failure::Link) => ExitCode::from(7),
     }
 }

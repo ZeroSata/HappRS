@@ -38,6 +38,10 @@ try {
         Set-Content -Encoding UTF8 "$dest\guest.cs"
     & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"
     if ($LASTEXITCODE) { throw 'Guest launcher build failed' }
+    $links = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Links.cs"
+    $links.Replace('@APP@',$appHash).Replace('@TAG@',$tag) | Set-Content -Encoding UTF8 "$dest\links.cs"
+    & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$dest\HappRS-Links-$tag.exe" "$dest\links.cs"
+    if ($LASTEXITCODE) { throw 'Link registration helper build failed' }
     $files = Get-ChildItem -LiteralPath $dest -File | Where-Object Extension -ne '.cs'
     $files | ForEach-Object { "$( (Get-FileHash -LiteralPath $_.FullName).Hash ) $($_.Name)" } | Set-Content -Encoding ASCII "$dest\manifest.txt"
     Write-Output $dest

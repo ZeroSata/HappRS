@@ -97,6 +97,10 @@ impl Client<'_> {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
         self.form_open = false;
+        self.from_browser = false;
+        if self.links.is_some() {
+            ctx.request_repaint();
+        }
         self.add = false;
         self.dialog = None;
         self.submitting = false;
@@ -186,6 +190,11 @@ impl Client<'_> {
                                 self.paste = false;
                                 field.request_focus();
                                 ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+                            }
+                            if self.from_browser && self.remote
+                                && let Some(host) = happrs::subscriptions::subscription_host(self.input.trim())
+                            {
+                                ui.colored_label(Color32::LIGHT_BLUE, format!("Ссылка из браузера. Проверьте адрес сервера перед добавлением — {host}"));
                             }
                             ui.weak(if self.remote {
                                 "Адрес будет защищён для текущего пользователя Windows."

@@ -1,5 +1,35 @@
 use super::*;
 #[test]
+fn browser_link_preserves_draft_and_requires_confirmation() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, false).unwrap();
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, false, &mut job);
+    let ctx = Context::default();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.listen(rx);
+    app.add = true;
+    app.input = "draft".into();
+    app.reveal = true;
+    tx.send(zeroize::Zeroizing::new(
+        "happ://add/https://example.invalid/TEST".into(),
+    ))
+    .unwrap();
+    app.poll_link();
+    assert_eq!(app.input, "draft");
+    app.dismiss(&ctx);
+    app.poll_link();
+    assert!(app.add && app.remote && app.from_browser && !app.reveal);
+    assert_eq!(app.input, "https://example.invalid/TEST");
+    assert!(!app.job.busy() && app.data.groups.is_empty());
+    app.dismiss(&ctx);
+    tx.send(zeroize::Zeroizing::new("happ://crypt5/TEST".into()))
+        .unwrap();
+    app.poll_link();
+    assert!(app.add && app.input.is_empty() && app.form_error.contains("зашифрованная"));
+    assert!(!app.form_error.contains("TEST") && !app.job.busy());
+}
+#[test]
 fn catalog_at_four_scales() {
     for scale in [1., 1.25, 1.5, 2.] {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();

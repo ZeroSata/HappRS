@@ -14,7 +14,7 @@ process-wrap = { version = "11.1", default-features = false, features = ["std", 
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "clipboard", "x11"] }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "time", "net", "io-util"] }
 native-tls = "0.2"
 url = "2.5.9"
 percent-encoding = "2.3.2"
