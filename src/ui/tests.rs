@@ -187,10 +187,7 @@ fn click_switches_only_after_the_previous_session_ends() {
         let deadline = Instant::now() + Duration::from_secs(3);
         while !until(app.session_state.phase()) {
             assert!(Instant::now() < deadline, "{:?}", app.session_state.phase());
-            app.simulation
-                .as_mut()
-                .unwrap()
-                .poll(&mut app.session_state);
+            app.worker.as_mut().unwrap().poll(&mut app.session_state);
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -204,7 +201,7 @@ fn click_switches_only_after_the_previous_session_ends() {
     let size = vec2(1002., 726.);
     app.choose_server(11);
     assert_eq!(app.session_state.phase(), Phase::Idle);
-    app.simulation
+    app.worker
         .as_mut()
         .unwrap()
         .start(&mut app.session_state, 11, Demo::default())
@@ -247,7 +244,7 @@ fn click_switches_only_after_the_previous_session_ends() {
     let next = app.take_switch(false).unwrap();
     assert_eq!(next.id, 23);
     assert!(app.take_switch(false).is_none());
-    app.simulation
+    app.worker
         .as_mut()
         .unwrap()
         .start(
@@ -331,10 +328,10 @@ fn explicit_demo_and_close_wait_for_worker() {
     let mut job = Job::default();
     let mut app = Client::new(&mut data, false, &mut job);
     app.enable_simulation();
-    assert!(app.simulation.is_none());
+    assert!(app.worker.is_none());
     drop(app);
     let mut app = Client::new(&mut data, true, &mut job);
-    assert!(app.simulation.is_none());
+    assert!(app.worker.is_none());
     app.enable_simulation();
     let ctx = Context::default();
     theme::install(&ctx);
@@ -346,7 +343,7 @@ fn explicit_demo_and_close_wait_for_worker() {
             .iter()
             .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="ИМИТАЦИЯ · БЕЗ СЕТИ"))
     );
-    app.simulation
+    app.worker
         .as_mut()
         .unwrap()
         .start(&mut app.session_state, 11, Waiting)
@@ -413,5 +410,5 @@ fn subscription_fields_and_catalog_only_mode() {
             );
         }
     }
-    assert!(client.simulation.is_none());
+    assert!(client.worker.is_none());
 }

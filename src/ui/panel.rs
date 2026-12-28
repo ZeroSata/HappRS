@@ -8,9 +8,21 @@ pub(super) struct Server {
     pub label: flags::Label,
 }
 impl Client<'_> {
+    fn candidate(&self, id: i64) -> bool {
+        self.data
+            .groups
+            .iter()
+            .flat_map(|g| &g.nodes)
+            .any(|n| n.id == id && n.description == "VLESS / TCP / REALITY")
+    }
     pub(super) fn choose_server(&mut self, id: i64) {
+        if self.real && self.worker.as_ref().is_some_and(SessionWorker::busy) && !self.candidate(id)
+        {
+            self.notify("Для переключения нужен сервер VLESS TCP/REALITY.".into());
+            return;
+        }
         self.data.selected = Some(id);
-        let Some(sim) = &mut self.simulation else {
+        let Some(sim) = &mut self.worker else {
             return;
         };
         if self.closing {
@@ -33,7 +45,7 @@ impl Client<'_> {
     // Only an explicit choice queues a restart. Wait for the worker to exit.
     pub(super) fn take_switch(&mut self, close_requested: bool) -> Option<Server> {
         let id = self.pending_switch?;
-        if close_requested || self.closing || self.simulation.as_ref()?.error().is_some() {
+        if close_requested || self.closing || self.worker.as_ref()?.error().is_some() {
             self.pending_switch = None;
             return None;
         }
@@ -45,7 +57,7 @@ impl Client<'_> {
     }
 
     pub(super) fn toggle(&mut self, selected: Option<&Server>) {
-        let Some(sim) = &mut self.simulation else {
+        let Some(sim) = &mut self.worker else {
             return;
         };
         if self.closing {
@@ -56,6 +68,18 @@ impl Client<'_> {
             return;
         }
         let Some(server) = selected else { return };
+        #[cfg(windows)]
+        if self.real {
+            match sim.start(
+                &mut self.session_state,
+                server.id,
+                crate::xray::Xray::default(),
+            ) {
+                Ok(()) => self.active_server = Some(server.clone()),
+                Err(error) => self.notify(error.to_string()),
+            }
+            return;
+        }
         let Ok(path) = std::env::current_exe() else {
             self.notify("Не удалось определить путь к HappRS.".into());
             return;
@@ -98,7 +122,7 @@ impl Client<'_> {
     pub(super) fn session_panel(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter_at(r);
         background(&p, r);
-        let testing = self.simulation.is_some();
+        let testing = self.demo && self.worker.is_some();
         let mode = if testing {
             Rect::from_center_size(r.center_top() + vec2(0., 40.), vec2(212., 32.))
         } else {
@@ -123,7 +147,11 @@ impl Client<'_> {
             p.text(
                 mode.left_center() + vec2(12., 0.),
                 Align2::LEFT_CENTER,
-                "Прокси",
+                if self.real {
+                    "Xray · Прокси"
+                } else {
+                    "Прокси"
+                },
                 FontId::proportional(14.),
                 MUTED,
             );
@@ -135,16 +163,27 @@ impl Client<'_> {
                 MUTED,
             );
             ui.interact(mode, Id::unique("mode"), Sense::hover())
-                .on_hover_text("Режимы недоступны до интеграции ядра");
+                .on_hover_text(if self.real {
+                    "HTTP 127.0.0.1:10809 · SOCKS5 127.0.0.1:10808 · без авторизации"
+                } else {
+                    "Для Xray запустите HappRS с --xray"
+                });
         }
         let c = r.center_top() + vec2(0., 180.);
-        let error = self.simulation.as_ref().and_then(Simulation::error);
+        let error = self.worker.as_ref().and_then(SessionWorker::error);
         let (status, color) = match self.session_state.phase() {
             Phase::Idle if error.is_some() => ("ОШИБКА", Color32::LIGHT_RED),
             Phase::Idle => ("ОТКЛЮЧЕНО", ACCENT),
             Phase::Starting(_) => ("ЗАПУСК", Color32::LIGHT_BLUE),
             Phase::ApplyingProxy(_) => ("ПОДКЛЮЧЕНИЕ", Color32::LIGHT_BLUE),
-            Phase::Connected(_, _) => ("ПОДКЛЮЧЕНО", Color32::LIGHT_GREEN),
+            Phase::Connected(_, _) => (
+                if self.real {
+                    "ПРОКСИ ВКЛЮЧЁН"
+                } else {
+                    "ПОДКЛЮЧЕНО"
+                },
+                Color32::LIGHT_GREEN,
+            ),
             Phase::Stopping(_) if self.pending_switch.is_some() => {
                 ("СМЕНА СЕРВЕРА", Color32::LIGHT_BLUE)
             }
@@ -207,10 +246,17 @@ impl Client<'_> {
             self.active_server = None;
         }
         let (enabled, hint) = match self.session_state.phase() {
-            _ if !testing => (false, "Подключение пока недоступно"),
+            _ if !testing && !self.real => (false, "Подключение пока недоступно"),
             Phase::Stopping(_) => (false, "Дождитесь остановки"),
             Phase::NeedsRecovery(_) => (true, "Повторить завершение процесса"),
             Phase::Idle if selected.is_none() => (false, "Выберите сервер"),
+            Phase::Idle
+                if self.real && selected.as_ref().is_some_and(|s| !self.candidate(s.id)) =>
+            {
+                (false, "Поддерживаются ссылки VLESS TCP/REALITY")
+            }
+            Phase::Idle if self.real => (true, "Запустить Xray и включить прокси Windows"),
+            Phase::Connected(..) if self.real => (true, "Остановить Xray и восстановить прокси"),
             Phase::Idle => (true, "Запустить имитацию"),
             Phase::Connected(..) => (true, "Остановить имитацию"),
             _ => (true, "Отменить запуск"),
@@ -271,7 +317,13 @@ impl Client<'_> {
                 ui,
                 bottom - vec2(0., 63.),
                 r.width() - 28.,
-                "Только каталог · подключение недоступно",
+                if self.real && matches!(self.session_state.phase(), Phase::Connected(..)) {
+                    "HTTP 10809 · SOCKS5 10808 · без авторизации"
+                } else if self.real && selected.as_ref().is_some_and(|s| self.candidate(s.id)) {
+                    "Xray · проверка параметров при запуске"
+                } else {
+                    "Только каталог · подключение недоступно"
+                },
                 FontId::proportional(11.),
                 MUTED,
             );

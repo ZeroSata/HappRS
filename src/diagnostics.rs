@@ -5,12 +5,14 @@ pub enum Failure {
     Window,
     Renderer,
     Mode,
+    Recovery,
     Storage,
 }
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Mode => f.write_str("Для имитации запустите HappRS с --demo --simulate."),
+            Self::Mode => f.write_str("Раздельные режимы запуска — --demo --simulate и --xray для Windows."),
+            Self::Recovery=>f.write_str("Не удалось восстановить прокси. Закройте другие сеансы HappRS и повторите запуск."),
             Self::Storage => {
                 f.write_str("Ошибка каталога. Проверьте права на папку данных и версию базы.")
             }

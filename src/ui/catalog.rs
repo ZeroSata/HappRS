@@ -393,7 +393,13 @@ impl Client<'_> {
                                     );
                                 }
                                 let status = if active {
-                                    "Активная имитация"
+                                    if self.real {
+                                        "Прокси Windows включён"
+                                    } else {
+                                        "Активная имитация"
+                                    }
+                                } else if self.real && node.description == "VLESS / TCP / REALITY" {
+                                    "Xray · проверка параметров при запуске"
                                 } else if self.demo {
                                     "Демонстрационный сервер"
                                 } else {

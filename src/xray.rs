@@ -1,0 +1,322 @@
+// Windows adapter for the real core.
+use crate::platform::{self, proxy::Lease, wininet};
+use happrs::{
+    engine::{Engine, EngineError as Error, Health, config::ValidatedConfig, isolated},
+    session::{Attempt, Ports},
+    storage,
+};
+use process_wrap::std::{ChildWrapper, CommandWrap};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    os::windows::fs::OpenOptionsExt,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use windows::Security::Cryptography::{Core::HashAlgorithmProvider, CryptographicBuffer};
+
+const SHA256: &str = "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb";
+fn verified(file: &Path) -> Option<File> {
+    // FILE_SHARE_READ denies replacement/writes through process creation.
+    let mut image = File::options().read(true).share_mode(1).open(file).ok()?;
+    let hash = HashAlgorithmProvider::OpenAlgorithm(&"SHA256".into())
+        .ok()?
+        .CreateHash()
+        .ok()?;
+    let mut buf = vec![0; 128 * 1024];
+    loop {
+        let n = image.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hash.Append(&CryptographicBuffer::CreateFromByteArray(&buf[..n]).ok()?)
+            .ok()?;
+    }
+    let digest = CryptographicBuffer::EncodeToHexString(&hash.GetValueAndReset().ok()?).ok()?;
+    String::from_utf16(&digest)
+        .ok()?
+        .eq_ignore_ascii_case(SHA256)
+        .then_some(image)
+}
+struct Core {
+    child: Box<dyn ChildWrapper>,
+    ports: Ports,
+    started: Instant,
+}
+impl Core {
+    fn spawn(path: &Path, config: ValidatedConfig) -> Result<Self, Error> {
+        let _verified = verified(path).ok_or(Error::Integrity)?;
+        let ports = config.attempt().ports;
+        for addr in [ports.socks, ports.http] {
+            let _probe = TcpListener::bind(addr).map_err(|_| Error::Occupied)?;
+        }
+        let bytes = config.xray_json().map_err(Error::Config)?;
+        let mut command = CommandWrap::with_new(path, |cmd| {
+            cmd.args(["run", "-config", "stdin:", "-format", "json"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        });
+        isolated(&mut command);
+        let mut child = command.spawn().map_err(|_| Error::Spawn)?;
+        child
+            .stdin()
+            .take()
+            .ok_or(Error::Spawn)?
+            .write_all(&bytes)
+            .map_err(|_| Error::Exited)?;
+        Ok(Self {
+            child,
+            ports,
+            started: Instant::now(),
+        })
+    }
+    fn alive(&mut self) -> Result<(), Error> {
+        if self.child.try_wait().map_err(|_| Error::Exited)?.is_some() {
+            return Err(Error::Exited);
+        }
+        Ok(())
+    }
+    fn owns(&self) -> Result<bool, Error> {
+        wininet::owns(
+            self.child.id(),
+            [self.ports.socks.port(), self.ports.http.port()],
+        )
+    }
+    fn ready(&mut self) -> Result<bool, Error> {
+        self.alive()?;
+        if self.started.elapsed() > Duration::from_secs(12) {
+            return Err(Error::Timeout);
+        }
+        if !self.owns()? {
+            return Ok(false);
+        }
+        let timeout = Duration::from_millis(300);
+        let exchange = |addr, request: &[u8], expected: &[u8]| -> std::io::Result<bool> {
+            let mut socket = TcpStream::connect_timeout(&addr, timeout)?;
+            socket.set_read_timeout(Some(timeout))?;
+            socket.set_write_timeout(Some(timeout))?;
+            socket.write_all(request)?;
+            let mut reply = vec![0; expected.len()];
+            socket.read_exact(&mut reply)?;
+            Ok(reply == expected)
+        };
+        // Neither handshake designates an upstream destination.
+        let socks = exchange(self.ports.socks.into(), &[5, 1, 0], &[5, 0]);
+        let http = exchange(
+            self.ports.http.into(),
+            b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"HTTP/",
+        );
+        Ok(socks.unwrap_or(false) && http.unwrap_or(false))
+    }
+    fn terminate(&mut self) -> Result<(), Error> {
+        if self.child.try_wait().map_err(|_| Error::Cleanup)?.is_none() {
+            self.child.start_kill().map_err(|_| Error::Cleanup)?;
+            let start = Instant::now();
+            while self.child.try_wait().map_err(|_| Error::Cleanup)?.is_none() {
+                if start.elapsed() > Duration::from_secs(3) {
+                    return Err(Error::Cleanup);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Default)]
+pub struct Xray {
+    lease: Option<Lease>,
+    core: Option<Core>,
+    state: Option<Health>,
+    checked: Option<Instant>,
+}
+impl Engine for Xray {
+    fn launch(&mut self, attempt: Attempt) -> Result<(), Error> {
+        if self.lease.is_some() || self.core.is_some() {
+            return Err(Error::Busy);
+        }
+        self.lease = Some(Lease::open()?);
+        self.lease.as_ref().ok_or(Error::Journal)?.recover()?;
+        let db = rusqlite::Connection::open_with_flags(
+            platform::database(false).map_err(|_| Error::Profile)?,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|_| Error::Profile)?;
+        let input = storage::server_profile(&db, attempt.server, |blob| {
+            platform::protect(blob, false).ok()
+        })
+        .ok_or(Error::Profile)?;
+        let config = ValidatedConfig::parse(attempt, &input).map_err(Error::Config)?;
+        let path = std::env::current_exe()
+            .map_err(|_| Error::Spawn)?
+            .with_file_name("xray.exe");
+        self.core = Some(Core::spawn(&path, config)?);
+        self.state = Some(Health::Starting);
+        Ok(())
+    }
+    fn poll(&mut self) -> Result<Health, Error> {
+        let core = self.core.as_mut().ok_or(Error::Exited)?;
+        let lease = self.lease.as_ref().ok_or(Error::Journal)?;
+        core.alive()?;
+        let state = match self.state.ok_or(Error::Exited)? {
+            Health::Starting if core.ready()? => Health::Ready,
+            Health::Starting => Health::Starting,
+            Health::Ready => {
+                if !core.owns()? {
+                    return Err(Error::Protocol);
+                }
+                lease.apply(core.ports.http.port())?;
+                core.alive()?;
+                self.checked = Some(Instant::now());
+                Health::Connected
+            }
+            Health::Connected => {
+                if self
+                    .checked
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
+                {
+                    if !core.owns()? {
+                        return Err(Error::Protocol);
+                    }
+                    lease.verify(core.ports.http.port())?;
+                    self.checked = Some(Instant::now());
+                }
+                Health::Connected
+            }
+        };
+        self.state = Some(state);
+        Ok(state)
+    }
+    fn stop(&mut self) -> Result<(), Error> {
+        if let Some(lease) = &self.lease {
+            lease.recover().map_err(|_| Error::Journal)?;
+        }
+        if let Some(core) = &mut self.core {
+            core.terminate()?;
+        }
+        self.core = None;
+        self.lease = None;
+        self.state = None;
+        Ok(())
+    }
+}
+impl Drop for Xray {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use happrs::session::{Effect, Session};
+    #[test]
+    fn rejects_wrong_binary() {
+        assert!(verified(&std::env::current_exe().unwrap()).is_none());
+    }
+    #[test]
+    #[ignore = "requires the pinned Xray binary, loopback only"]
+    fn real_core_local_only() {
+        let path = std::env::current_dir()
+            .unwrap()
+            .join("target/vm-lab/p34-core/xray.exe");
+        let port = || TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let sockets = [port(), port()];
+        let [a, b] = sockets.each_ref().map(|s| s.local_addr().unwrap().port());
+        let Effect::Launch(attempt) = Session::default().start(Some(1), a, b).unwrap() else {
+            panic!()
+        };
+        let link = format!(
+            "vless://{:08}-{:04}-{:04}-{:04}-{:012}@127.0.0.1:1?security=reality&sni=test.invalid&pbk={}",
+            1,
+            2,
+            3,
+            4,
+            5,
+            "A".repeat(43)
+        );
+        let config = || ValidatedConfig::parse(attempt, &link).unwrap();
+        assert!(matches!(Core::spawn(&path, config()), Err(Error::Occupied)));
+        drop(sockets);
+        let mut core = Core::spawn(&path, config()).unwrap();
+        while !core.ready().unwrap() {
+            std::thread::sleep(Duration::from_millis(50))
+        }
+        assert!(core.owns().unwrap());
+        core.terminate().unwrap();
+        assert_eq!(core.alive(), Err(Error::Exited));
+        core.terminate().unwrap();
+    }
+}
+#[cfg(test)]
+mod lab {
+    use super::*;
+    use crate::platform::proxy::Backend;
+    use happrs::session::{Effect, Session};
+
+    #[test]
+    #[ignore = "interactive Hyper-V guest only, temporarily changes the guest LAN proxy"]
+    fn p34_guest() {
+        // Fail closed on the host even when the ignored test is selected.
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let info = std::process::Command::new(Path::new(&system).join("System32/reg.exe"))
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters",
+                "/v",
+                "VirtualMachineName",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            info.status.success()
+                && String::from_utf8_lossy(&info.stdout)
+                    .split_whitespace()
+                    .last()
+                    == Some("HappRS-P3")
+        );
+        assert!(std::env::var("HAPPRS_GUEST_CHECK").as_deref() == Ok("HappRS-P3"));
+        let path = std::env::current_exe().unwrap().with_file_name("xray.exe");
+        let Effect::Launch(a) = Session::default().start(Some(1), 10808, 10809).unwrap() else {
+            panic!()
+        };
+        let link = format!(
+            "vless://{:08}-{:04}-{:04}-{:04}-{:012}@127.0.0.1:1?security=reality&sni=test.invalid&pbk={}",
+            1,
+            2,
+            3,
+            4,
+            5,
+            "A".repeat(43)
+        );
+        let lease = Lease::open().unwrap();
+        lease.recover().unwrap();
+        let before = wininet::Windows.read().unwrap();
+        let mut engine = Xray {
+            lease: Some(lease),
+            core: Some(Core::spawn(&path, ValidatedConfig::parse(a, &link).unwrap()).unwrap()),
+            state: Some(Health::Starting),
+            checked: None,
+        };
+        while engine.poll().unwrap() == Health::Starting {
+            std::thread::sleep(Duration::from_millis(40))
+        }
+        assert_eq!(engine.poll().unwrap(), Health::Connected);
+        engine.core.as_mut().unwrap().terminate().unwrap();
+        assert_eq!(engine.poll(), Err(Error::Exited));
+        engine.stop().unwrap();
+        assert!(wininet::Windows.read().unwrap() == before);
+        // Re-open with a pending journal as after an abrupt process exit.
+        let mut core = Core::spawn(&path, ValidatedConfig::parse(a, &link).unwrap()).unwrap();
+        while !core.ready().unwrap() {
+            std::thread::sleep(Duration::from_millis(40))
+        }
+        let pending = Lease::open().unwrap().apply(10809);
+        let recovered = Lease::open().unwrap().recover();
+        core.terminate().unwrap();
+        assert!(recovered.unwrap() && wininet::Windows.read().unwrap() == before);
+        pending.unwrap();
+    }
+}

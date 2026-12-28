@@ -13,7 +13,7 @@ pub mod theme;
 use theme::*;
 
 use crate::jobs::Job;
-use happrs::engine::Simulation;
+use happrs::engine::SessionWorker;
 use happrs::session::Phase;
 use happrs::{domain::Catalog, subscriptions::Request};
 pub struct Client<'a> {
@@ -22,7 +22,8 @@ pub struct Client<'a> {
     query: String,
     labels: std::collections::HashMap<i64, flags::Label>,
     session_state: happrs::session::Session,
-    simulation: Option<Simulation>,
+    worker: Option<SessionWorker>,
+    real: bool,
     active_server: Option<panel::Server>,
     pending_switch: Option<i64>,
     expanded: bool,
@@ -55,7 +56,8 @@ impl<'a> Client<'a> {
         Self {
             expanded: data.expanded,
             session_state: Default::default(),
-            simulation: None,
+            worker: None,
+            real: false,
             active_server: None,
             pending_switch: None,
             labels: Default::default(),
@@ -82,11 +84,18 @@ impl<'a> Client<'a> {
         }
     }
     pub fn enable_simulation(&mut self) {
-        if self.demo && self.simulation.is_none() {
-            self.simulation = Some(Simulation::default());
+        if self.demo && self.worker.is_none() {
+            self.worker = Some(SessionWorker::default());
         }
     }
 
+    #[cfg(windows)]
+    pub fn enable_xray(&mut self) {
+        if !self.demo && self.worker.is_none() {
+            self.real = true;
+            self.worker = Some(SessionWorker::default());
+        }
+    }
     fn draw(&mut self, ui: &mut Ui) {
         if let Some(message) = self.job.poll(self.data) {
             match message {
@@ -109,7 +118,7 @@ impl<'a> Client<'a> {
             }
             self.labels.clear();
         }
-        if let Some(sim) = &mut self.simulation {
+        if let Some(sim) = &mut self.worker {
             let previous = sim.error();
             sim.poll(&mut self.session_state);
             if let Some(err) = sim.error()
@@ -135,7 +144,7 @@ impl<'a> Client<'a> {
         if let Some(server) = self.take_switch(close_requested) {
             self.toggle(Some(&server));
         }
-        if self.job.busy() || self.simulation.as_ref().is_some_and(Simulation::busy) {
+        if self.job.busy() || self.worker.as_ref().is_some_and(SessionWorker::busy) {
             let delay =
                 if !self.job.busy() && matches!(self.session_state.phase(), Phase::Connected(..)) {
                     250
@@ -146,7 +155,7 @@ impl<'a> Client<'a> {
                 .request_repaint_after(std::time::Duration::from_millis(delay));
             if close_requested {
                 self.job.cancel();
-                if let Some(sim) = &mut self.simulation {
+                if let Some(sim) = &mut self.worker {
                     sim.stop(&mut self.session_state);
                 }
                 ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);

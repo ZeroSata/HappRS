@@ -1,7 +1,9 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 mod jobs;
 mod platform;
 mod ui;
+#[cfg(windows)]
+mod xray;
 use happrs::diagnostics::{self, Failure};
 use happrs::storage;
 use std::process::ExitCode;
@@ -27,8 +29,27 @@ fn launch() -> Result<(), Failure> {
     };
     let demo = std::env::args_os().any(|a| a == "--demo");
     let simulate = std::env::args_os().any(|a| a == "--simulate");
-    if (simulate && !demo) || std::env::args_os().any(|a| a == "--mock-core") {
+    let real = std::env::args_os().any(|a| a == "--xray");
+    if (real && (demo || simulate || !cfg!(windows)))
+        || (simulate && !demo)
+        || std::env::args_os().any(|a| a == "--mock-core")
+    {
         return Err(Failure::Mode);
+    }
+    #[cfg(windows)]
+    if !demo
+        && platform::database(false)?
+            .with_file_name("proxy.db")
+            .try_exists()
+            .map_err(|_| Failure::Recovery)?
+    {
+        match platform::proxy::Lease::open() {
+            Ok(lease) => {
+                lease.recover().map_err(|_| Failure::Recovery)?;
+            }
+            Err(happrs::engine::EngineError::Busy) if !real => {}
+            Err(_) => return Err(Failure::Recovery),
+        }
     }
     let mut db =
         rusqlite::Connection::open(platform::database(demo)?).map_err(|_| Failure::Storage)?;
@@ -45,6 +66,10 @@ fn launch() -> Result<(), Failure> {
             let mut app = ui::Client::new(state, demo, worker);
             if simulate {
                 app.enable_simulation();
+            }
+            #[cfg(windows)]
+            if real {
+                app.enable_xray();
             }
             Ok(Box::new(app))
         }),
@@ -66,6 +91,7 @@ fn main() -> ExitCode {
         Err(Failure::Window) => ExitCode::from(2),
         Err(Failure::Storage) => ExitCode::from(3),
         Err(Failure::Renderer) => ExitCode::from(4),
+        Err(Failure::Recovery) => ExitCode::from(6),
         Err(Failure::Mode) => ExitCode::from(5),
     }
 }

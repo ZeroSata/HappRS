@@ -1,3 +1,8 @@
+#[cfg(windows)]
+pub mod proxy;
+#[cfg(windows)]
+#[allow(unsafe_code)] // Only this module crosses Win32's raw FFI boundary.
+pub mod wininet;
 use happrs::diagnostics::Failure;
 use std::path::PathBuf;
 pub fn database(demo: bool) -> Result<PathBuf, Failure> {
