@@ -7,7 +7,14 @@ use std::{
 
 fn local(response: Vec<u8>, stall: bool, cancel: bool) -> Response {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let address = format!("http://{}/PRIVATE", listener.local_addr().unwrap());
+    let target = "/PRIVATE%2Fsub?a=1+2&b=%23TEST&a=%2B%3D";
+    let link = format!(
+        "happ://add/https://{}{target}",
+        listener.local_addr().unwrap()
+    );
+    let address = crate::subscriptions::browser_subscription(&link).unwrap();
+    // Only the loopback fixture uses plain HTTP.
+    let address = address.replacen("https://", "http://", 1);
     let stop = AtomicBool::new(false);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -33,6 +40,10 @@ fn local(response: Vec<u8>, stall: bool, cancel: bool) -> Response {
             while !input.ends_with("\r\n\r\n") {
                 assert!(std::io::BufRead::read_line(&mut reader, &mut input).unwrap() > 0);
             }
+            assert_eq!(
+                input.lines().next().unwrap(),
+                format!("GET {target} HTTP/1.1")
+            );
             let request = input.to_lowercase();
             assert!(request.contains(&format!("user-agent: {}", AGENT.to_lowercase())));
             assert!(!request.contains("hwid"));
@@ -68,6 +79,29 @@ fn status_errors_are_private() {
         let text = format!("{error:?} {error}");
         assert!(!text.contains("PRIVATE") && !text.contains("127.0.0.1"));
         assert!(messages.insert(text));
+    }
+}
+#[test]
+fn forbidden_uses_only_fixed_header_categories() {
+    use DownloadError::*;
+    for (headers, expected) in [
+        ("Content-Type: Text/HTML; charset=PRIVATE", ForbiddenHtml),
+        (
+            "Content-Type: text/html\r\nWWW-Authenticate: Bearer realm=\"PRIVATE\"",
+            ForbiddenAuth,
+        ),
+        ("Content-Type: application/json", Status(403)),
+    ] {
+        let error = local(
+            format!("HTTP/1.1 403 PRIVATE\r\n{headers}\r\nContent-Length: 9999999\r\n\r\nPRIVATE")
+                .into_bytes(),
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(error, expected);
+        assert!(error.to_string().contains("403"));
+        assert!(!format!("{error:?} {error}").contains("PRIVATE"));
     }
 }
 #[test]

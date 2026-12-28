@@ -15,6 +15,8 @@ const AGENT: &str = concat!("HappRS/", env!("CARGO_PKG_VERSION"));
 #[derive(Debug, PartialEq, Eq)]
 pub enum DownloadError {
     Status(u16),
+    ForbiddenAuth,
+    ForbiddenHtml,
     Dns,
     Tls,
     Timeout,
@@ -30,7 +32,9 @@ impl fmt::Display for DownloadError {
         use DownloadError::*;
         f.write_str(match self {
             Status(401) => "HTTP 401 · Требуется авторизация",
-            Status(403) => "HTTP 403 · Поставщик отказал в доступе",
+            Status(403) => "HTTP 403 · Доступ запрещён. Проверьте срок действия ссылки и поддержку HappRS у поставщика.",
+            ForbiddenAuth => "HTTP 403 · Доступ запрещён. Сервер указал способ авторизации. Уточните у поставщика требования для HappRS.",
+            ForbiddenHtml => "HTTP 403 · Доступ запрещён. Сервер указал формат HTML. Проверьте, что это прямая ссылка на подписку.",
             Status(404) => "HTTP 404 · Подписка не найдена",
             Status(429) => "HTTP 429 · Слишком много запросов. Повторите позже",
             Status(n @ 500..=599) => return write!(f, "HTTP {n} · Ошибка сервера подписки"),
@@ -104,6 +108,18 @@ async fn receive(client: Client, address: &str, cancel: &AtomicBool) -> Response
 async fn download(client: Client, address: &str) -> Response {
     use DownloadError::*;
     let mut response = client.get(address).send().await?;
+    // Keep only fixed categories. Even the authentication realm can contain secrets.
+    if response.status() == StatusCode::FORBIDDEN {
+        let headers = response.headers();
+        if headers.contains_key(header::WWW_AUTHENTICATE) {
+            return Err(ForbiddenAuth);
+        }
+        if let Some(mime) = content_type(headers)
+            && matches!(mime.as_str(), "text/html" | "application/xhtml+xml")
+        {
+            return Err(ForbiddenHtml);
+        }
+    }
     if response.status() != StatusCode::OK {
         return Err(Status(response.status().as_u16()));
     }
@@ -111,15 +127,8 @@ async fn download(client: Client, address: &str) -> Response {
         return Err(Size);
     }
     let header = |name: &str| std::str::from_utf8(response.headers().get(name)?.as_bytes()).ok();
-    if let Some(value) = response.headers().get(header::CONTENT_TYPE) {
-        let mime = value
-            .to_str()
-            .map_err(|_| Invalid)?
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
+    if response.headers().contains_key(header::CONTENT_TYPE) {
+        let mime = content_type(response.headers()).ok_or(Invalid)?;
         match mime.as_str() {
             "text/html" | "application/xhtml+xml" => return Err(Html),
             "text/plain"
@@ -158,6 +167,11 @@ async fn download(client: Client, address: &str) -> Response {
         return Err(Invalid);
     }
     Ok((body, meta))
+}
+
+fn content_type(headers: &header::HeaderMap) -> Option<String> {
+    let value = headers.get(header::CONTENT_TYPE)?.to_str().ok()?;
+    Some(value.split(';').next()?.trim().to_ascii_lowercase())
 }
 
 #[cfg(test)]
