@@ -15,6 +15,7 @@ pub mod theme;
 use theme::*;
 
 use crate::jobs::Job;
+use crate::latency::{Latency, Reading, Scope};
 use happrs::engine::SessionWorker;
 use happrs::session::Phase;
 use happrs::{domain::Catalog, subscriptions::Request};
@@ -22,6 +23,7 @@ pub struct Client<'a> {
     data: &'a mut Catalog,
     demo: bool,
     query: String,
+    latency: Latency,
     labels: std::collections::HashMap<i64, flags::Label>,
     session_state: happrs::session::Session,
     worker: Option<SessionWorker>,
@@ -72,6 +74,7 @@ impl<'a> Client<'a> {
             data,
             demo,
             query: String::new(),
+            latency: Latency::default(),
             page: 0,
             add: false,
             paste: false,
@@ -131,10 +134,20 @@ impl<'a> Client<'a> {
         }
     }
 
+    fn check_tcp(&mut self, scope: Scope) {
+        if !self.demo
+            && let Err(message) = self.latency.start(self.data, scope)
+        {
+            self.notify(message.into());
+        }
+    }
+
     fn draw(&mut self, ui: &mut Ui) {
         if let Some(message) = self.job.poll(self.data) {
             match message {
                 Ok(msg) => {
+                    // A catalog replacement invalidates the batch and its result channel.
+                    self.latency.invalidate();
                     if self.submitting {
                         if self.add {
                             self.query.clear();
@@ -170,6 +183,16 @@ impl<'a> Client<'a> {
             }
         }
         let close_requested = ui.input(|i| i.viewport().close_requested());
+        if close_requested {
+            self.latency.cancel();
+        }
+        if let Some(message) = self.latency.poll() {
+            self.notify(message.into());
+        }
+        if self.latency.progress().is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(80));
+        }
         if !close_requested {
             self.poll_link();
         }

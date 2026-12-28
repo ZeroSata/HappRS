@@ -20,6 +20,18 @@ pub use batch::{Batch, ImportError, parse};
 pub use metadata::{announcement, apply as apply_metadata, usage};
 pub use protocol::{Profile, Protocol, Record, Security, Transport};
 
+/// Read only the destination from a normalized catalog record.
+pub fn endpoint(record: &str) -> Option<(String, u16)> {
+    if record.starts_with('{') {
+        let value = serde_json::from_str(record).ok()?;
+        let (host, port) = json::endpoint(&value).ok()?;
+        return Some((host.to_owned(), port));
+    }
+    let url = Url::parse(record).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    Some((host.to_owned(), url.port().filter(|p| *p != 0)?))
+}
+
 pub(crate) fn parse_uri(line: &str) -> Option<Url> {
     if line.len() > 8192 || line.chars().any(char::is_control) {
         return None;

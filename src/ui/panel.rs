@@ -333,17 +333,72 @@ impl Client<'_> {
         if self.real && self.probe.show(ui, ping, self.session_state.phase()) {
             return;
         }
-        p.rect_filled(ping, 5, Color32::from_white_alpha(19));
-        icons::icon(&p, "gauge", ping.center() - vec2(46., 0.), 17., MUTED);
+        let busy = self.latency.progress().is_some();
+        let enabled = !self.demo && (busy || selected.is_some());
+        let action = ui.interact(
+            ping,
+            Id::unique("ping"),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let (caption, color) = if busy {
+            ("Отменить тест".into(), Color32::WHITE)
+        } else if let Some(value) = selected
+            .as_ref()
+            .and_then(|server| self.latency.reading(server.id))
+        {
+            let (label, color) = catalog::reading_label(value);
+            (format!("TCP · {label}"), color)
+        } else {
+            (
+                "Тест пинга".into(),
+                if enabled { Color32::WHITE } else { MUTED },
+            )
+        };
+        p.rect_filled(
+            ping,
+            5,
+            if enabled && action.hovered() {
+                Color32::from_white_alpha(36)
+            } else {
+                Color32::from_white_alpha(19)
+            },
+        );
+        icons::icon(
+            &p,
+            if busy { "x" } else { "gauge" },
+            ping.center() - vec2(65., 0.),
+            17.,
+            color,
+        );
         p.text(
             ping.center() + vec2(10., 0.),
             Align2::CENTER_CENTER,
-            "Тест пинга",
+            caption,
             semibold(13.),
-            MUTED,
+            color,
         );
-        ui.interact(ping, Id::unique("ping"), Sense::hover())
-            .on_hover_text("Проверка задержки пока недоступна");
+        if action
+            .on_hover_text(if self.demo {
+                "В демо сеть отключена"
+            } else if busy {
+                "Отменить проверку TCP"
+            } else if selected.is_none() {
+                "Выберите сервер"
+            } else {
+                "Прямое TCP-соединение с выбранным сервером"
+            })
+            .clicked()
+        {
+            if busy {
+                self.latency.cancel();
+            } else if let Some(server) = selected {
+                self.check_tcp(Scope::Node(server.id));
+            }
+        }
     }
 }
 fn centered(ui: &mut Ui, c: Pos2, w: f32, s: &str, font: FontId, color: Color32) {

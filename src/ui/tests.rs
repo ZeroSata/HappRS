@@ -124,6 +124,39 @@ fn draw_frame(
     output.shapes
 }
 #[test]
+fn latency_sorts_visible_rows_without_changing_selection_or_payload_order() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, true).unwrap();
+    data.groups.truncate(1);
+    data.selected = Some(11);
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, false, &mut job);
+    app.latency = Latency::with_results(&[(11, Reading::Timeout), (12, Reading::Ms(42))]);
+    let ctx = Context::default();
+    theme::install(&ctx);
+    for scale in [1., 1.25, 1.5, 2.] {
+        for size in [vec2(740., 470.), vec2(1002., 726.)] {
+            for sorted in [true, false] {
+                app.latency.sorted = sorted;
+                let frame = draw_frame(&ctx, &mut app, size, scale);
+                let y = |needle: &str| {
+                    frame
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            Shape::Text(t) if t.galley.text() == needle => Some(t.pos.y),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {needle}"))
+                };
+                assert_eq!(y("42 мс") < y("Таймаут"), sorted);
+                assert!(y("TCP · Таймаут") < size.y);
+                assert_eq!(app.data.selected, Some(11));
+                assert_eq!(app.data.groups[0].nodes[0].id, 11);
+            }
+        }
+    }
+}
+#[test]
 fn minimum_window_virtualizes_large_catalogs() {
     for count in [100, 1000, 5000] {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();

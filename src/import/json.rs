@@ -16,6 +16,34 @@ fn first(array: &Value) -> Parsed<&Value> {
         _ => Err(Damaged),
     }
 }
+fn server(value: &Value) -> Parsed<&Value> {
+    let settings = &value["settings"];
+    if let Some(nodes) = settings.get("vnext").or_else(|| settings.get("servers")) {
+        first(nodes)
+    } else if settings.get("address").is_some() && settings.get("port").is_some() {
+        Ok(settings)
+    } else {
+        Ok(value)
+    }
+}
+
+pub(super) fn endpoint(value: &Value) -> Parsed<(&str, u16)> {
+    let server = server(value)?;
+    let address = text(server, &["address", "add", "server", "host"]).ok_or(Damaged)?;
+    let port = server
+        .get("port")
+        .or_else(|| server.get("server_port"))
+        .ok_or(Damaged)?;
+    let port = port
+        .as_u64()
+        .or_else(|| port.as_str()?.parse().ok())
+        .ok_or(Damaged)?;
+    if !host(address) || !(1..=65535).contains(&port) {
+        return Err(Damaged);
+    }
+    Ok((address, port as u16))
+}
+
 pub(super) fn object(
     mut value: Value,
     forced: Option<Protocol>,
@@ -32,26 +60,8 @@ pub(super) fn object(
     } else {
         return Err(Unsupported);
     };
-    let settings = &value["settings"];
-    let server = if settings.get("vnext").is_some() {
-        first(&settings["vnext"])?
-    } else if settings.get("servers").is_some() {
-        first(&settings["servers"])?
-    } else {
-        &value
-    };
-    let address = text(server, &["address", "add", "server", "host"]).ok_or(Damaged)?;
-    let port = server
-        .get("port")
-        .or_else(|| server.get("server_port"))
-        .ok_or(Damaged)?;
-    let port = port
-        .as_u64()
-        .or_else(|| port.as_str()?.parse().ok())
-        .ok_or(Damaged)?;
-    if !host(address) || !(1..=65535).contains(&port) {
-        return Err(Damaged);
-    }
+    endpoint(&value)?;
+    let server = server(&value)?;
     let user = if let Some(users) = server.get("users") {
         first(users)?
     } else {
