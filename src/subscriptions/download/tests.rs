@@ -110,10 +110,68 @@ fn timeout_and_inflight_cancel() {
 }
 #[test]
 fn headers_are_parsed() {
-    let (body,meta)=response("profile-update-interval: 3\r\nsubscription-userinfo: upload=1; download=2\r\nannounce: base64:SGk=\r\n\r\ntext").unwrap();
+    let (body, meta) = response(concat!(
+        "profile-update-interval: 3\r\nsubscription-userinfo: upload=1; download=2\r\n",
+        "profile-title: base64:SGk=\r\nannounce: base64:SGk=\r\n",
+        "support-url: https://support.invalid/\r\nprofile-web-page-url: https://web.invalid/\r\n",
+        "announce-url: https://news.invalid/\r\n\r\ntext"
+    ))
+    .unwrap();
+    assert_eq!(meta.title.as_deref(), Some("Hi"));
+    assert!(meta.web_url.is_some() && meta.support_url.is_some() && meta.announce_url.is_some());
     assert_eq!(body, "text");
     assert_eq!(
         (meta.used, meta.hours, meta.notice.as_deref()),
         (Some(3), Some(3), Some("Hi"))
     );
+}
+#[test]
+fn resolver_failure_is_private() {
+    struct Offline;
+    impl reqwest::dns::Resolve for Offline {
+        fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+            Box::pin(async { Err("PRIVATE".into()) })
+        }
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = builder().no_proxy().dns_resolver(Offline).build().unwrap();
+    let address = format!("https://{}.invalid/PRIVATE", "local");
+    let err = rt
+        .block_on(receive(client, &address, &AtomicBool::new(false)))
+        .unwrap_err();
+    assert_eq!(err, DownloadError::Dns);
+    assert!(!format!("{err:?} {err}").contains("PRIVATE"));
+}
+#[test]
+fn non_tls_peer_is_not_accepted() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("https://{}/PRIVATE", listener.local_addr().unwrap());
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = builder()
+        .no_proxy()
+        .https_only(true)
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let peer = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut bytes = [0; 4096];
+        assert!(socket.read(&mut bytes).unwrap() > 0);
+        socket.write_all(b"HTTP/1.1 200 OK\r\n\r\nPRIVATE").unwrap();
+        let _ = socket.read(&mut bytes);
+    });
+    let err = rt
+        .block_on(receive(client, &address, &AtomicBool::new(false)))
+        .unwrap_err();
+    peer.join().unwrap();
+    assert_eq!(err, DownloadError::Tls);
 }

@@ -23,10 +23,12 @@ pub(super) fn object(
 ) -> Parsed<Record> {
     let proto = if let Some(proto) = forced {
         proto
-    } else if let Some(s) = text(&value, &["protocol", "type"]) {
+    } else if let Some(s) = text(&value, &["protocol"]) {
         Protocol::recognize(s)?
     } else if value.get("add").is_some() && value.get("id").is_some() {
         Protocol::Vmess
+    } else if let Some(s) = text(&value, &["type"]) {
+        Protocol::recognize(s)?
     } else {
         return Err(Unsupported);
     };
@@ -102,7 +104,7 @@ pub(super) fn object(
     for key in ["name", "remarks", "tag", "ps"] {
         map.remove(key);
     }
-    if forced.is_some() {
+    if proto == Protocol::Vmess {
         map.insert("protocol".into(), Value::from("vmess"));
     }
     Ok(profile.record(value.to_string(), &name))

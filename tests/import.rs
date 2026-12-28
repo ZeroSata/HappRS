@@ -98,7 +98,11 @@ fn metadata_priority_and_private_links() {
         (Some(8), Some(3), Some(1900000000))
     );
     assert!(
-        m.unlimited && m.announce_url.is_none() && m.support_url.is_some() && m.web_url.is_some()
+        !m.unlimited
+            && m.limit == Some(0)
+            && m.announce_url.is_none()
+            && m.support_url.is_some()
+            && m.web_url.is_some()
     );
     assert!(!format!("{m:?}").contains("PRIVATE"));
 }
@@ -136,4 +140,42 @@ fn invalid_inputs_are_private_and_bounded() {
         parse(&"x".repeat(happrs::import::LIMIT + 1), Default::default()).err(),
         Some(ImportError::Size)
     );
+}
+#[test]
+fn explicit_unlimited_and_absent_quota_are_distinct() {
+    use happrs::import::usage;
+    for hint in ["∞", "unlimited"] {
+        assert!(usage(&format!("total={hint}")).unlimited);
+    }
+    let unknown = usage("expire=0");
+    assert!(!unknown.unlimited && unknown.limit.is_none() && unknown.expires.is_none());
+    assert_eq!(
+        usage(&format!("upload={}; download=1", u64::MAX)).used,
+        None
+    );
+}
+#[test]
+fn vmess_type_is_not_a_protocol_and_legacy_ss_is_accepted() {
+    let raw =
+        json!({"add":"example.invalid","type":"none","net":"ws","id":synthetic_id(),"port":"443"});
+    let ss = BASE64_STANDARD.encode(format!("aes-256-gcm:{}@local.invalid:22", "demo"));
+    let p = parse(
+        &format!("{raw}\nss://{ss}\nsocks://[::1]:80#Тест"),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(p.counts.imported, 3);
+    assert_eq!(p.records[0].profile.protocol, Protocol::Vmess);
+    assert_eq!(p.records[1].profile.protocol, Protocol::Shadowsocks);
+}
+#[test]
+fn unknown_transport_is_skipped_without_losing_valid_nodes() {
+    let list = format!(
+        "{}\nsocks5://example.invalid:1080?type=future\n{}",
+        socks(),
+        socks().replace("1080", "1081")
+    );
+    let p = parse(&list, Default::default()).unwrap();
+    assert_eq!(p.counts.imported, 2);
+    assert_eq!(p.counts.unsupported, 1);
 }

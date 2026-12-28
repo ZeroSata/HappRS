@@ -16,8 +16,7 @@ pub fn usage(header: &str) -> Metadata {
             "download" => down = number,
             "total" => {
                 m.limit = number;
-                m.unlimited =
-                    value == "∞" || value.eq_ignore_ascii_case("unlimited") || number == Some(0);
+                m.unlimited = value == "∞" || value.eq_ignore_ascii_case("unlimited");
             }
             "expire" => {
                 m.expires = number

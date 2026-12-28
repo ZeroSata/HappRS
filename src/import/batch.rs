@@ -93,6 +93,7 @@ impl Parser {
             let Some(list) = value["outbounds"].as_array_mut().filter(|a| !a.is_empty()) else {
                 return self.push(Err(Invalid::Damaged), i);
             };
+            let mut candidates = 0;
             for outbound in list.drain(..) {
                 if matches!(
                     outbound["protocol"].as_str(),
@@ -100,7 +101,11 @@ impl Parser {
                 ) {
                     continue;
                 }
+                candidates += 1;
                 self.push(json::object(outbound, None, &name), i)?;
+            }
+            if candidates == 0 {
+                return self.push(Err(Invalid::Unsupported), i);
             }
             return Ok(());
         }
@@ -136,7 +141,11 @@ impl Parser {
                 }
                 continue;
             }
-            if s.starts_with('<') {
+            if s.starts_with('<')
+                || s.as_bytes()
+                    .windows(5)
+                    .any(|p| p.eq_ignore_ascii_case(b"<html"))
+            {
                 return Err(ImportError::Html);
             }
             lines.push((i + 1, s));
@@ -149,12 +158,13 @@ impl Parser {
             if let Ok(doc) = serde_json::from_str(&text) {
                 return self.json(doc, first);
             }
-            if lines.len() == 1
-                || !(start.ends_with(['}', ']'])
-                    || lines
-                        .iter()
-                        .any(|(_, s)| s.contains("://") && !s.starts_with('"')))
-            {
+            // Never salvage individual lines from a broken JSON document.
+            let mixed = lines.iter().any(|(_, s)| {
+                s.split_once("://").is_some_and(|(scheme, _)| {
+                    !scheme.is_empty() && scheme.bytes().all(|c| c.is_ascii_alphanumeric())
+                })
+            });
+            if lines.len() == 1 || (!mixed && !start.ends_with(['}', ']'])) {
                 return Err(ImportError::Json);
             }
         } else if !encoded

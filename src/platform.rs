@@ -136,3 +136,48 @@ fn encrypted_remove_then_refresh() {
     assert_ne!(refreshed.groups[0].nodes[0].id, g.nodes[0].id);
     assert_eq!(refreshed.groups[0].nodes[1].id, g.nodes[1].id);
 }
+#[test]
+#[cfg(windows)]
+fn encrypted_provider_labels_and_links() {
+    use happrs::{
+        storage,
+        subscriptions::{Request, update},
+    };
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    storage::load(&mut db, false).unwrap();
+    let marker = "SYNTHETIC_DISPLAY";
+    let input = format!(
+        "#profile-title: {marker}\n#announce: {marker}\n#support-url: https://example.invalid/{marker}\nsocks://local.invalid:80#{marker}"
+    );
+    let req = Request::Add {
+        name: String::new(),
+        input,
+        remote: false,
+    };
+    update(&mut db, req, &Default::default(), protect, |_| {
+        panic!("local import")
+    })
+    .unwrap();
+    let (a,b,source,node):(Vec<u8>,Vec<u8>,String,String)=db.query_row(
+        "SELECT provider,payload,sources.name,nodes.name FROM sources JOIN secrets ON secrets.source=sources.id JOIN nodes ON nodes.source=sources.id",[],
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert!(source.is_empty() && node.is_empty());
+    assert!(
+        [a, b]
+            .iter()
+            .all(|blob| !String::from_utf8_lossy(blob).contains(marker))
+    );
+    let c = storage::load_with(&mut db, false, protect).unwrap();
+    let group = &c.groups[0];
+    assert_eq!(group.name, marker);
+    assert_eq!(group.nodes[0].name, marker);
+    assert_eq!(group.details.notice.as_deref(), Some(marker));
+    assert!(
+        group
+            .details
+            .support_url
+            .as_ref()
+            .unwrap()
+            .ends_with(marker)
+    );
+}
