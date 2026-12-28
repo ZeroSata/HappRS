@@ -69,7 +69,9 @@ pub fn apply(
                             |r| r.get(0),
                         )
                         .map_err(|_| DB)?;
-                    let text = String::from_utf8(protect(&blob, false)?).map_err(|_| DB)?;
+                    let text = zeroize::Zeroizing::new(
+                        String::from_utf8(protect(&blob, false)?).map_err(|_| DB)?,
+                    );
                     let (url, body) = text.split_once('\n').ok_or(DB)?;
                     let mut lines: Vec<_> = body.lines().filter(|s| !s.trim().is_empty()).collect();
                     let mut stmt = tx
@@ -83,7 +85,23 @@ pub fn apply(
                     if lines.len() != ids.len() {
                         return Err(DB.into());
                     }
-                    lines.remove(ids.iter().position(|n| *n == id).ok_or(STALE)?);
+                    let index = ids.iter().position(|n| *n == id).ok_or(STALE)?;
+                    lines.remove(index);
+                    let display: Option<Vec<u8>> = tx
+                        .query_row("SELECT provider FROM sources WHERE id=?", [t.source], |r| {
+                            r.get(0)
+                        })
+                        .map_err(|_| DB)?;
+                    if let Some(blob) = display {
+                        let bytes =
+                            storage::provider::remove(protect(&blob, false)?, index).ok_or(DB)?;
+                        let sealed = protect(&bytes, true)?;
+                        tx.execute(
+                            "UPDATE sources SET provider=? WHERE id=?",
+                            params![sealed, t.source],
+                        )
+                        .map_err(|_| DB)?;
+                    }
                     let payload = protect(format!("{url}\n{}", lines.join("\n")).as_bytes(), true)?;
                     tx.execute(
                         "UPDATE secrets SET payload=? WHERE source=?",

@@ -1,3 +1,4 @@
+pub(crate) mod provider;
 use crate::domain::{Catalog, Group, Metadata, Node};
 use rusqlite::{Connection, Result, params};
 
@@ -24,7 +25,7 @@ pub fn load_with(
  INSERT INTO nodes VALUES(11,1,'Хельсинки','Демонстрация',1),(12,1,'Стокгольм (центр)','Демонстрация',2),(21,2,'Хельсинки','Демонстрация',1),(22,2,'Амстердам • очень длинное название для проверки масштаба','Демонстрация',2);")?;
             }
         }
-        1..=3 => (),
+        1..=4 => (),
         _ => return Err(rusqlite::Error::InvalidQuery),
     }
     if version < 2 {
@@ -85,12 +86,28 @@ PRAGMA user_version=2;",
  UPDATE sequence SET next=(SELECT max(id)+1 FROM nodes);")?;
         }
     }
+    if version < 4 {
+        tx.execute_batch(
+            "ALTER TABLE sources ADD COLUMN provider BLOB;
+            PRAGMA user_version=4;",
+        )?;
+    }
     if demo {
         tx.execute(
             "UPDATE sources SET expires=updated+2592000 WHERE id=1 AND expires IS NULL",
             [],
         )?;
     }
+    let catalog = read(&tx, demo, protect)?;
+    tx.commit()?;
+    Ok(catalog)
+}
+
+pub(crate) fn read(
+    tx: &Connection,
+    demo: bool,
+    protect: impl Fn(&[u8], bool) -> std::result::Result<Vec<u8>, String>,
+) -> Result<Catalog> {
     let (selected, expanded) = tx.query_row(
         "SELECT selected,expanded FROM preferences WHERE id=1",
         [],
@@ -102,13 +119,18 @@ PRAGMA user_version=2;",
         ..Default::default()
     };
     {
-        let mut groups = tx.prepare("SELECT id,name,pinned,folded,strftime('%d.%m.%Y %H:%M',updated,'unixepoch','localtime'),remote,used_bytes,quota,unlimited,expires,strftime('%d.%m.%Y',expires,'unixepoch','localtime'),hours,notice,revision FROM sources")?;
+        let mut groups = tx.prepare("SELECT id,name,pinned,folded,strftime('%d.%m.%Y %H:%M',updated,'unixepoch','localtime'),remote,used_bytes,quota,unlimited,expires,strftime('%d.%m.%Y',expires,'unixepoch','localtime'),hours,notice,revision,provider FROM sources")?;
         let mut nodes = tx
             .prepare("SELECT id,name,description FROM nodes WHERE source=? ORDER BY position,id")?;
         let mut rows = groups.query([])?;
         while let Some(row) = rows.next()? {
             let id: i64 = row.get(0)?;
-            let entries = nodes
+            let provider: serde_json::Value = row
+                .get::<_, Option<Vec<u8>>>(14)?
+                .and_then(|blob| protect(&blob, false).ok())
+                .and_then(|plain| serde_json::from_slice(&zeroize::Zeroizing::new(plain)).ok())
+                .unwrap_or_default();
+            let mut entries = nodes
                 .query_map([id], |r| {
                     Ok(Node {
                         id: r.get(0)?,
@@ -126,8 +148,16 @@ PRAGMA user_version=2;",
                         description: r.get(2)?,
                     })
                 })?
-                .collect::<Result<_>>()?;
-            catalog.groups.push(Group {
+                .collect::<Result<Vec<_>>>()?;
+            for (index, node) in entries.iter_mut().enumerate() {
+                if node.name.is_empty() {
+                    node.name = provider["names"][index]
+                        .as_str()
+                        .unwrap_or("Сервер")
+                        .to_owned();
+                }
+            }
+            let mut group = Group {
                 revision: row.get(13)?,
                 id,
                 name: row.get(1)?,
@@ -156,10 +186,20 @@ PRAGMA user_version=2;",
                     ..Default::default()
                 },
                 remote: row.get(5)?,
-            });
+            };
+            provider::restore(&provider, &mut group.details);
+            if group.name.is_empty() {
+                group.name = group.details.title.clone().unwrap_or_else(|| {
+                    if group.remote {
+                        "Подписка".into()
+                    } else {
+                        "Серверы".into()
+                    }
+                });
+            }
+            catalog.groups.push(group);
         }
     }
-    tx.commit()?;
     catalog.sort();
     if catalog.selected_name().is_none() {
         catalog.selected = None;
@@ -223,7 +263,7 @@ mod tests {
     fn empty_and_future_schema() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         assert!(load(&mut db, false)?.groups.is_empty());
-        db.execute_batch("PRAGMA user_version=4;")?;
+        db.execute_batch("PRAGMA user_version=5;")?;
         assert!(load(&mut db, false).is_err());
         Ok(())
     }

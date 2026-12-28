@@ -1,0 +1,154 @@
+use happrs::{
+    domain::{Catalog, Counts},
+    edit::{Change, Target, apply},
+    storage,
+    subscriptions::{Request, update},
+};
+use rusqlite::Connection;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+fn memory() -> Connection {
+    let mut db = Connection::open_in_memory().unwrap();
+    storage::load(&mut db, false).unwrap();
+    db
+}
+fn add() -> Request {
+    Request::Add {
+        name: String::new(),
+        input: format!("https://{}.invalid/test", "local"),
+        remote: true,
+    }
+}
+fn identity(data: &[u8], _: bool) -> Result<Vec<u8>, String> {
+    Ok(data.to_vec())
+}
+fn run(db: &mut Connection, req: Request, text: &str) -> Result<Catalog, String> {
+    update(db, req, &AtomicBool::new(false), identity, |_| {
+        Ok((text.into(), Default::default()))
+    })
+}
+fn node(port: u16) -> String {
+    format!("socks://example.invalid:{port}#Город {port}")
+}
+#[test]
+fn mixed_refresh_preserves_identity_and_editor_order() {
+    let mut db = memory();
+    let json = r#"{"type":"socks","server":"some.invalid","server_port":80,"name":"🚀"}"#;
+    let list = format!(
+        "#profile-title: Демо\n#announce: Проверка\n{}\nfuture://invalid\n{}\n{json}\nbad",
+        node(1),
+        node(1)
+    );
+    let mut c = run(&mut db, add(), &list).unwrap();
+    assert_eq!(
+        c.last_import,
+        Some(Counts {
+            imported: 2,
+            damaged: 1,
+            unsupported: 1,
+            duplicates: 1
+        })
+    );
+    assert_eq!(c.groups[0].name, "Демо");
+    assert_eq!(c.groups[0].details.notice.as_deref(), Some("Проверка"));
+    assert_eq!(c.groups[0].nodes[0].description, "SOCKS5 / TCP");
+    c.selected = Some(c.groups[0].nodes[1].id);
+    storage::save(&mut db, &c).unwrap();
+    let t = Target {
+        source: 1,
+        node: Some(1),
+        revision: 0,
+    };
+    let c = apply(&mut db, false, t, Change::Delete, identity).unwrap();
+    assert_eq!(c.groups[0].nodes[0].name, "🚀");
+    let list = format!("{}\n{}\n{json}", node(2), node(1));
+    let c = run(&mut db, Request::Refresh(1), &list).unwrap();
+    assert_eq!(c.groups[0].nodes[2].id, 2);
+    assert_eq!(c.selected, Some(2));
+    assert_ne!(c.groups[0].nodes[1].id, 1);
+    let c = run(&mut db, Request::Refresh(1), &node(3)).unwrap();
+    assert_eq!(c.selected, None);
+}
+#[test]
+fn rollback_after_writes_and_bad_responses() {
+    let mut db = memory();
+    let mut c = run(&mut db, add(), &node(1)).unwrap();
+    c.selected = Some(1);
+    storage::save(&mut db, &c).unwrap();
+    for bad in ["", "{", "[]", "<html>", "broken", "unsupported://missing"] {
+        assert!(run(&mut db, Request::Refresh(1), bad).is_err());
+    }
+    let stop = AtomicBool::new(false);
+    let r = update(
+        &mut db,
+        Request::Refresh(1),
+        &stop,
+        |bytes, seal| {
+            if seal {
+                stop.store(true, Ordering::Release)
+            }
+            identity(bytes, seal)
+        },
+        |_| Ok((node(2), Default::default())),
+    );
+    assert!(r.is_err());
+    db.execute_batch(
+        "CREATE TRIGGER reject BEFORE INSERT ON nodes BEGIN SELECT RAISE(ABORT,'PRIVATE'); END;",
+    )
+    .unwrap();
+    let err = run(&mut db, Request::Refresh(1), &node(2)).err().unwrap();
+    assert!(!err.contains("PRIVATE"));
+    let c = storage::load_with(&mut db, false, identity).unwrap();
+    assert_eq!(c.selected, Some(1));
+    assert_eq!(c.groups[0].revision, 0);
+    assert_eq!(c.groups[0].nodes[0].name, "Город 1");
+}
+#[test]
+fn late_reply_cannot_overwrite_another_writer() {
+    let uri = format!(
+        "file:catalog-{}?mode=memory&cache=shared",
+        std::process::id()
+    );
+    let mut db = Connection::open(&uri).unwrap();
+    storage::load(&mut db, false).unwrap();
+    run(&mut db, add(), &node(1)).unwrap();
+    let mut other = Connection::open(&uri).unwrap();
+    let r = update(
+        &mut db,
+        Request::Refresh(1),
+        &AtomicBool::new(false),
+        identity,
+        |_| {
+            run(&mut other, Request::Refresh(1), &node(2))?;
+            Ok((node(3), Default::default()))
+        },
+    );
+    assert_eq!(r.err().as_deref(), Some("Ответ устарел"));
+    let c = storage::load_with(&mut db, false, identity).unwrap();
+    assert_eq!(c.groups[0].nodes[0].name, "Город 2");
+}
+#[test]
+fn v3_migration_and_parameter_reordering() {
+    let mut db = memory();
+    db.execute_batch(
+        "ALTER TABLE sources DROP COLUMN provider; PRAGMA user_version=3;
+        INSERT INTO sources(id,name,remote) VALUES(1,'Моя группа',1);
+        INSERT INTO nodes VALUES(9,1,'До','VLESS',0);
+        UPDATE sequence SET next=10; UPDATE preferences SET selected=9;",
+    )
+    .unwrap();
+    let id = format!("{:08}-{:04}-{:04}-{:04}-{:012}", 1, 2, 3, 4, 5);
+    let uri = format!(
+        "vless://{id}@example.invalid:443?security=reality&sni=example.invalid&pbk={}",
+        "A".repeat(43)
+    );
+    let payload = format!("https://{}.invalid/\n{uri}#До", "local").into_bytes();
+    db.execute("INSERT INTO secrets VALUES(1,?)", [payload])
+        .unwrap();
+    assert_eq!(storage::load(&mut db, false).unwrap().selected, Some(9));
+    let reordered = uri.replace("security=reality&", "") + "&security=reality#После";
+    let c = run(&mut db, Request::Refresh(1), &reordered).unwrap();
+    assert_eq!(c.groups[0].nodes[0].name, "После");
+    assert_eq!(c.selected, Some(9));
+    assert_eq!(c.groups[0].name, "Моя группа");
+}

@@ -104,12 +104,14 @@ impl Job {
                     new.selected = None;
                 }
                 *data = new;
-                Some(Ok(if removed {
-                    "Сервер удалён. Выберите другой"
-                } else {
-                    "Каталог обновлён"
+                let mut message = data
+                    .last_import
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "Каталог обновлён".into());
+                if removed {
+                    message.push_str("\nСервер удалён. Выберите другой")
                 }
-                .into()))
+                Some(Ok(message))
             }
         }
     }

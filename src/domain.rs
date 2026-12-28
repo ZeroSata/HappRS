@@ -37,6 +37,7 @@ impl std::fmt::Display for Counts {
 }
 #[derive(Default)]
 pub struct Catalog {
+    pub last_import: Option<Counts>,
     pub groups: Vec<Group>,
     pub selected: Option<i64>,
     pub expanded: bool,
