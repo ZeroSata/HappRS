@@ -169,3 +169,48 @@ fn protected_selection_follows_id_and_fails_closed() {
     assert!(storage::server_profile(&db, 1, |_| None).is_none());
     assert!(storage::server_profile(&db, 1, |_| Some(b"\nmissing".to_vec())).is_none());
 }
+
+#[test]
+fn xray_switch_uses_selected_reality_profile_after_refresh() {
+    use happrs::{
+        engine::config::ValidatedConfig,
+        session::{Effect, Session},
+    };
+    let mut db = memory();
+    let profile = |n: u8| {
+        format!(
+            "vless://00000000-0000-4000-8000-{n:012}@node{n}.invalid:443?security=reality&type=tcp&encryption=none&pbk={}&sni=host{n}.invalid&sid={n:02}&fp=chrome&flow=xtls-rprx-vision#Same",
+            "A".repeat(43)
+        )
+    };
+    let first = run(&mut db, add(), &format!("{}\n{}", profile(1), profile(2))).unwrap();
+    let nodes = &first.groups[0].nodes;
+    let ids = [nodes[0].id, nodes[1].id];
+    let refreshed = run(
+        &mut db,
+        Request::Refresh(first.groups[0].id),
+        &format!("{}\n{}\n{}", profile(2), node(3), profile(1)),
+    )
+    .unwrap();
+    assert_eq!(refreshed.groups[0].nodes[0].id, ids[1]);
+    for (id, n) in [(ids[0], 1), (ids[1], 2), (ids[0], 1)] {
+        let link = storage::server_profile(&db, id, |v| Some(v.to_owned())).unwrap();
+        let Effect::Launch(a) = Session::default().start(Some(id), 10808, 10809).unwrap() else {
+            unreachable!()
+        };
+        let json = ValidatedConfig::parse(a, &link)
+            .unwrap()
+            .xray_json()
+            .unwrap();
+        let cfg: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        let out = &cfg["outbounds"][0];
+        assert_eq!(out["settings"]["address"], format!("node{n}.invalid"));
+        assert_eq!(
+            out["settings"]["id"],
+            format!("00000000-0000-4000-8000-{n:012}")
+        );
+        let reality = &out["streamSettings"]["realitySettings"];
+        assert_eq!(reality["serverName"], format!("host{n}.invalid"));
+        assert_eq!(reality["shortId"], format!("{n:02}"));
+    }
+}
