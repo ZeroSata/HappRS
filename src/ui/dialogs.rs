@@ -100,7 +100,7 @@ impl Client<'_> {
         self.add = false;
         self.dialog = None;
         self.submitting = false;
-        self.input.clear();
+        zeroize::Zeroize::zeroize(&mut self.input);
         self.name.clear();
         self.form_error.clear();
         self.reveal = false;
@@ -140,7 +140,7 @@ impl Client<'_> {
                                     ui.selectable_value(&mut self.remote, true, "Подписка");
                                     ui.selectable_value(&mut self.remote, false, "Конфигурации");
                                 });
-                            ui.label("Название группы");
+                            ui.label("Название группы (необязательно)");
                             ui.add(
                                 TextEdit::singleline(&mut self.name)
                                     .desired_width(f32::INFINITY)
@@ -151,7 +151,7 @@ impl Client<'_> {
                                 ui.label(if self.remote {
                                     "URL подписки HTTPS"
                                 } else {
-                                    "Ссылки VLESS TCP/REALITY"
+                                    "Список ссылок, JSON или Base64"
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let (r, _) =
@@ -190,7 +190,7 @@ impl Client<'_> {
                             ui.weak(if self.remote {
                                 "Адрес будет защищён для текущего пользователя Windows."
                             } else {
-                                "Одна ссылка на строку. Пустые строки пропускаются."
+                                "Можно смешивать протоколы. Повреждённые записи пропускаются."
                             });
                         });
                         if self.demo {
@@ -217,10 +217,7 @@ impl Client<'_> {
                     } else {
                         if ui
                             .add_enabled(
-                                !self.demo
-                                    && !self.job.busy()
-                                    && !self.name.trim().is_empty()
-                                    && !self.input.trim().is_empty(),
+                                !self.demo && !self.job.busy() && !self.input.trim().is_empty(),
                                 Button::new("Добавить")
                                     .min_size(vec2(116., 34.))
                                     .fill(ACCENT),

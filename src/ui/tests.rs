@@ -385,3 +385,33 @@ fn explicit_demo_and_close_wait_for_worker() {
     assert_eq!(app.session_state.phase(), Phase::Idle);
     assert!(app.pending_switch.is_none());
 }
+#[test]
+fn subscription_fields_and_catalog_only_mode() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, true).unwrap();
+    data.groups[0].remote = true;
+    data.groups[0].details.title = Some("Моя подписка".into());
+    data.selected = Some(11);
+    let mut job = Job::default();
+    let mut client = Client::new(&mut data, false, &mut job);
+    let ctx = Context::default();
+    theme::install(&ctx);
+    for scale in [1., 1.25, 1.5, 2.] {
+        let shapes = draw_frame(&ctx, &mut client, vec2(1002., 726.), scale);
+        for expected in [
+            "Моя подписка",
+            "Осталось 8,5 ГБ",
+            "Осталось 30 дн.",
+            "Только каталог · подключение недоступно",
+            "Безлимитный трафик",
+        ] {
+            assert!(
+                shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()==expected)),
+                "{expected}"
+            );
+        }
+    }
+    assert!(client.simulation.is_none());
+}

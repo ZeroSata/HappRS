@@ -266,7 +266,17 @@ impl Client<'_> {
             semibold(16.),
             Color32::WHITE,
         );
-        let ping = Rect::from_center_size(bottom - vec2(0., 40.), vec2(192., 32.));
+        if !self.demo && selected.is_some() {
+            centered(
+                ui,
+                bottom - vec2(0., 63.),
+                r.width() - 28.,
+                "Только каталог · подключение недоступно",
+                FontId::proportional(11.),
+                MUTED,
+            );
+        }
+        let ping = Rect::from_center_size(bottom - vec2(0., 33.), vec2(192., 32.));
         p.rect_filled(ping, 5, Color32::from_white_alpha(19));
         icons::icon(&p, "gauge", ping.center() - vec2(46., 0.), 17., MUTED);
         p.text(

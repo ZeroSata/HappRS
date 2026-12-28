@@ -24,6 +24,20 @@ fn ratio(m: &Metadata) -> Option<f32> {
     }
     Some((m.used? as f64 / total as f64).min(1.) as f32)
 }
+fn remaining(m: &Metadata) -> Option<String> {
+    if m.unlimited {
+        return Some("Безлимитный трафик".into());
+    }
+    let bytes_left = m.limit?.saturating_sub(m.used?);
+    Some(format!("Осталось {}", bytes(Some(bytes_left))))
+}
+fn days(expires: i64, now: i64) -> String {
+    let seconds = expires.saturating_sub(now);
+    if seconds <= 0 {
+        return "Срок истёк".into();
+    }
+    format!("Осталось {} дн.", (seconds as u64).div_ceil(86400))
+}
 pub(super) fn card(ui: &mut Ui, m: &Metadata, w: f32) {
     let color = Color32::from_gray(53);
     if let Some(time) = &m.updated {
@@ -40,9 +54,16 @@ pub(super) fn card(ui: &mut Ui, m: &Metadata, w: f32) {
         ui.painter().galley(r.min + vec2(33., 0.), galley, MUTED);
     }
     if m.used.is_some() || m.limit.is_some() || m.unlimited || m.expires.is_some() {
-        let narrow = w < 335. && m.expires.is_some();
-        let (r, _) =
-            ui.allocate_exact_size(vec2(w, if narrow { 60. } else { 38. }), Sense::hover());
+        let narrow = w < 345. && m.date.is_some();
+        let left = remaining(m);
+        let height = if narrow {
+            76.
+        } else if left.is_some() || m.date.is_some() {
+            54.
+        } else {
+            36.
+        };
+        let (r, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
         let p = ui.painter();
         p.rect_filled(r, 0, color);
         icons::icon(p, "info", r.min + vec2(17., 16.), 16., MUTED);
@@ -74,33 +95,45 @@ pub(super) fn card(ui: &mut Ui, m: &Metadata, w: f32) {
         p.galley(bar.center() - text.size() / 2., text, Color32::WHITE);
         ui.interact(bar, ui.scope_id().with("quota"), Sense::hover())
             .on_hover_text(amount);
-        if let Some(date) = &m.date {
-            let expired = m.expires.is_some_and(|x| {
-                x <= std::time::UNIX_EPOCH
-                    .elapsed()
-                    .unwrap_or_default()
-                    .as_secs() as i64
-            });
-            let msg = if expired {
+        if let Some(left) = left {
+            let g = line(ui, &left, width, FontId::proportional(11.), MUTED);
+            p.galley(bar.left_bottom() + vec2(1., 4.), g, MUTED);
+        }
+        if let (Some(date), Some(expiry)) = (&m.date, m.expires) {
+            let now = std::time::UNIX_EPOCH
+                .elapsed()
+                .unwrap_or_default()
+                .as_secs() as i64;
+            let color = if expiry <= now {
+                Color32::LIGHT_RED
+            } else {
+                Color32::WHITE
+            };
+            let caption = if expiry <= now {
                 format!("Истёк {date}")
             } else {
                 format!("До {date}")
             };
-            p.text(
-                if narrow {
-                    r.min + vec2(33., 44.)
+            let duration = days(expiry, now);
+            if narrow {
+                let msg = if expiry <= now {
+                    caption
                 } else {
-                    bar.right_center() + vec2(12., 0.)
-                },
-                Align2::LEFT_CENTER,
-                msg,
-                FontId::proportional(12.),
-                if expired {
-                    Color32::LIGHT_RED
-                } else {
-                    Color32::WHITE
-                },
-            );
+                    format!("{caption} · {duration}")
+                };
+                let g = line(ui, &msg, w - 42., FontId::proportional(12.), color);
+                p.galley(r.min + vec2(33., 51.), g, color);
+            } else {
+                p.text(
+                    bar.right_center() + vec2(14., 0.),
+                    Align2::LEFT_CENTER,
+                    caption,
+                    FontId::proportional(12.),
+                    color,
+                );
+                let g = line(ui, &duration, 122., FontId::proportional(11.), MUTED);
+                p.galley(bar.right_bottom() + vec2(14., 4.), g, MUTED);
+            }
         }
     }
     if let Some(message) = &m.notice {
@@ -132,4 +165,19 @@ fn format_limits() {
     assert_eq!(ratio(&m), Some(1.));
     m.unlimited = true;
     assert_eq!(ratio(&m), None);
+}
+#[test]
+fn balance_and_expiration() {
+    let mut m = Metadata {
+        limit: Some(10),
+        used: Some(20),
+        ..Default::default()
+    };
+    assert_eq!(remaining(&m).as_deref(), Some("Осталось 0 Б"));
+    m.used = None;
+    assert!(remaining(&m).is_none());
+    m.unlimited = true;
+    assert_eq!(remaining(&m).as_deref(), Some("Безлимитный трафик"));
+    assert_eq!(days(42, 42), "Срок истёк");
+    assert_eq!(days(86401, 0), "Осталось 2 дн.");
 }

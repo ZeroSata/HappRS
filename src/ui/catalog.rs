@@ -100,6 +100,10 @@ impl Client<'_> {
                     .color(MUTED),
             );
         }
+        let connected = match self.session_state.phase() {
+            Phase::Connected(a, _) => Some(a.server),
+            _ => None,
+        };
         let q = self.query.trim().to_lowercase();
         let mut found = false;
         let mut reorder = false;
@@ -152,7 +156,7 @@ impl Client<'_> {
                                     Sense::hover()
                                 },
                             )
-                            .on_hover_text(&g.name);
+                            .on_hover_text(format!("{}\nСерверов {}", g.name, g.nodes.len()));
                         fold = hit.clicked();
                         icons::icon(
                             ui.painter(),
@@ -165,9 +169,37 @@ impl Client<'_> {
                             17.,
                             MUTED,
                         );
-                        let title = line(ui, &g.name, width - 164., semibold(14.), Color32::WHITE);
+                        let x = if (g.remote || self.demo) && width >= 310. {
+                            icons::icon(
+                                ui.painter(),
+                                "globe",
+                                c + vec2(40., 0.),
+                                16.,
+                                Color32::from_rgb(170, 159, 255),
+                            );
+                            55.
+                        } else {
+                            33.
+                        };
+                        let count = ui.painter().layout_no_wrap(
+                            g.nodes.len().to_string(),
+                            semibold(12.),
+                            MUTED,
+                        );
+                        let title = line(
+                            ui,
+                            &g.name,
+                            width - 146. - x - count.size().x,
+                            semibold(14.),
+                            Color32::WHITE,
+                        );
                         ui.painter().galley(
-                            c + vec2(33., -title.size().y / 2.),
+                            c + vec2(x + title.size().x + 9., -count.size().y / 2.),
+                            count,
+                            MUTED,
+                        );
+                        ui.painter().galley(
+                            c + vec2(x, -title.size().y / 2.),
                             title,
                             Color32::WHITE,
                         );
@@ -213,6 +245,22 @@ impl Client<'_> {
                         let mut group_menu = |ui: &mut Ui| {
                             ui.set_max_width(240.);
                             ui.strong(&g.name);
+                            ui.weak(format!("Серверов {}", g.nodes.len()));
+                            if let Some(name) = &g.details.title
+                                && name != &g.name
+                            {
+                                ui.label(format!("Имя у поставщика · {name}"));
+                            }
+                            if g.remote
+                                && ui
+                                    .add_enabled(!self.job.busy(), Button::new("Обновить подписку"))
+                                    .clicked()
+                            {
+                                if let Err(e) = self.job.start(Request::Refresh(g.id)) {
+                                    self.job.failed = Some((g.id, e))
+                                }
+                                ui.close();
+                            }
                             dialogs::actions(ui, g, None, &mut self.dialog);
                             if ui
                                 .button(if g.pinned {
@@ -248,6 +296,22 @@ impl Client<'_> {
                             }
                         }
                         if !g.folded || !q.is_empty() {
+                            if let Some(title) = &g.details.title
+                                && title != &g.name
+                            {
+                                let (r, response) =
+                                    ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
+                                ui.painter().rect_filled(r, 0, Color32::from_gray(53));
+                                let text = line(
+                                    ui,
+                                    title,
+                                    width - 44.,
+                                    FontId::proportional(12.),
+                                    Color32::LIGHT_BLUE,
+                                );
+                                ui.painter().galley(r.min + vec2(33., 0.), text, MUTED);
+                                response.on_hover_text("Название у поставщика");
+                            }
                             metadata::card(ui, &g.details, width);
                             let (list, _) = ui.allocate_exact_size(
                                 vec2(width, nodes.len() as f32 * 48.),
@@ -293,6 +357,22 @@ impl Client<'_> {
                                         ACCENT,
                                     );
                                 }
+                                let active = connected == Some(node.id);
+                                if active {
+                                    p.circle_filled(
+                                        rect.right_center() - vec2(16., 0.),
+                                        4.,
+                                        Color32::LIGHT_GREEN,
+                                    );
+                                } else if selected {
+                                    icons::icon(
+                                        p,
+                                        "check",
+                                        rect.right_center() - vec2(16., 0.),
+                                        16.,
+                                        ACCENT,
+                                    );
+                                }
                                 let label = &self.labels[&node.id];
                                 label.paint(p, rect.left_center() + vec2(22., 0.), 20.);
                                 for (text, y, size, color) in [
@@ -302,7 +382,7 @@ impl Client<'_> {
                                     let text = line(
                                         ui,
                                         text,
-                                        width - 56.,
+                                        width - if active || selected { 76. } else { 56. },
                                         FontId::proportional(size),
                                         color,
                                     );
@@ -312,7 +392,17 @@ impl Client<'_> {
                                         color,
                                     );
                                 }
-                                let response = response.on_hover_text(&node.name);
+                                let status = if active {
+                                    "Активная имитация"
+                                } else if self.demo {
+                                    "Демонстрационный сервер"
+                                } else {
+                                    "Только каталог · подключение недоступно"
+                                };
+                                let response = response.on_hover_text(format!(
+                                    "{}\n{}\n{status}",
+                                    node.name, node.description
+                                ));
                                 if response.clicked() {
                                     chosen = Some(node.id);
                                 }
@@ -324,6 +414,8 @@ impl Client<'_> {
                                         label.paint(ui.painter(), r.center(), 20.);
                                         ui.strong(&label.text);
                                     });
+                                    ui.weak(&node.description);
+                                    ui.weak(status);
                                     ui.separator();
                                     if ui.button("Выбрать").clicked() {
                                         chosen = Some(node.id);
