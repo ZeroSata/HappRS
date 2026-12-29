@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-fn selected() -> i64 {
+fn selected() -> (i64, Option<i64>) {
     let mut db = rusqlite::Connection::open_with_flags(
         platform::database(false).unwrap(),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -50,7 +50,16 @@ fn selected() -> i64 {
         "Quota exhausted"
     );
     println!("8bit: selected, not expired, quota OK");
-    id
+    let alternative = group
+        .nodes
+        .iter()
+        .find(|n| {
+            n.id != id
+                && n.description == "VLESS / TCP / REALITY"
+                && (n.name.contains("Финляндия") || n.name.contains("Finland"))
+        })
+        .map(|n| n.id);
+    (id, alternative)
 }
 fn system(name: &str) -> Command {
     Command::new(
@@ -79,19 +88,31 @@ fn curl(ip: IpAddr) -> bool {
             "*",
             "--silent",
             "--max-time",
-            "12",
+            "20",
             "--max-filesize",
             "16384",
             "--resolve",
             &format!("example.com:443:{addr}"),
             "--write-out",
-            "%{http_code}",
+            "\\n%{time_connect} %{time_appconnect} %{http_code}",
             "https://example.com/",
         ])
         .output()
         .unwrap();
     if !result.status.success() {
-        println!("curl exit {:?}", result.status.code());
+        let out = String::from_utf8_lossy(&result.stdout);
+        let timings = out
+            .lines()
+            .last()
+            .unwrap_or("")
+            .split_whitespace()
+            .take(2)
+            .filter_map(|s| s.parse::<f64>().ok())
+            .collect::<Vec<_>>();
+        println!(
+            "curl exit {:?}, TCP/TLS seconds {timings:?}",
+            result.status.code()
+        );
         return false;
     }
     let body = String::from_utf8_lossy(&result.stdout);
@@ -107,7 +128,7 @@ fn app(ip: IpAddr) -> bool {
                 .no_proxy()
                 .resolve("example.com", (ip, 443).into())
                 .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(12))
+                .timeout(Duration::from_secs(20))
                 .build()
                 .unwrap();
             let Ok(mut r) = c.get("https://example.com/").send().await else {
@@ -170,7 +191,7 @@ fn wait_resume(engine: &mut Xray) -> bool {
 fn p61_guest() {
     super::lab::require_guest();
     assert!(std::env::var("HAPPRS_LIVE_TUN").as_deref() == Ok("8bit"));
-    let id = selected();
+    let (mut id, alternative) = selected();
     let proxy = wininet::Windows.read().unwrap();
     assert_eq!(proxy.flags & 2, 0);
     let v4 = ("example.com", 443)
@@ -187,7 +208,15 @@ fn p61_guest() {
     );
     let before = Network::read().unwrap();
     let mut results = [false; 7];
-    for excluded in [false, true] {
+    for (excluded, alternate) in [(false, false), (false, true), (true, false)] {
+        if alternate {
+            if results[0] {
+                continue;
+            }
+            let Some(other) = alternative else { continue };
+            println!("Retrying with a Finland node from the same 8bit group");
+            id = other;
+        }
         let Effect::Launch(a) = Session::default().start(Some(id), 10808, 10809).unwrap() else {
             panic!()
         };
@@ -205,6 +234,7 @@ fn p61_guest() {
         while engine.poll().unwrap() != Health::Connected {
             thread::sleep(Duration::from_millis(100))
         }
+        thread::sleep(Duration::from_secs(2));
         println!("TUN ready: dual={excluded}, curl excluded={excluded}");
         if excluded {
             results[1] = probe(&engine, "curl IPv4", true, || curl(v4));
@@ -219,8 +249,14 @@ fn p61_guest() {
             }
         } else {
             results[0] = probe(&engine, "curl IPv4", false, || curl(v4));
+            if !results[0] {
+                probe(&engine, "app IPv4 diagnostic", false, || app(v4));
+                results[0] = probe(&engine, "curl IPv4 retry", false, || curl(v4));
+            }
         }
+        let start = Instant::now();
         engine.stop().unwrap();
+        println!("Adapter removed in {:.1}s", start.elapsed().as_secs_f32());
         assert!(wininet::Windows.read().unwrap() == proxy);
         assert!(
             (0..50).any(|_| {

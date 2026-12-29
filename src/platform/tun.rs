@@ -260,7 +260,8 @@ impl Tunnel {
         self.adapter.take();
         // Changes on other interfaces can be DHCP renewals or user edits.
         // Never replay stale data, even if an unrelated interface changed.
-        for _ in 0..30 {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(15) {
             if let Ok(now) = Network::read()
                 && now.released(self.id)
                 && self.before.released(self.id)
@@ -268,6 +269,16 @@ impl Tunnel {
                 return Ok(());
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        #[cfg(test)]
+        if let Ok(now) = Network::read() {
+            println!(
+                "Cleanup pending: own name={}, DNS={}, routes={}, clear before={}",
+                now.named == Some(self.id),
+                now.dns.contains_key(&self.id),
+                now.routes.iter().filter(|r| r.0 == self.id).count(),
+                self.before.released(self.id)
+            );
         }
         Err(Error::TunRecovery)
     }
