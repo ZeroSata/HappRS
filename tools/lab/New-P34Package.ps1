@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Graphical, [switch]$Portable)
+param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location "$PSScriptRoot\..\.."
@@ -9,19 +9,22 @@ try {
     if ($LASTEXITCODE -or $head -notmatch '^[a-f0-9]{7,40}$') { throw 'Missing commit' }
     $dirty = git status --porcelain -- src tests Cargo.toml Cargo.lock build.rs assets
     if ($LASTEXITCODE -or $dirty) { throw 'Uncommitted Rust sources' }
-    $prefix = if ($Portable) { 'P50' } else { 'P34' }
+    if ($TunCheck -and ($Portable -or $Graphical)) { throw 'Use -TunCheck alone' }
+    $prefix = if ($TunCheck) { 'P60' } elseif ($Portable) { 'P50' } else { 'P34' }
     $tag = "$prefix-$head-$(Get-Date -Format yyyyMMddHHmmss)"
     $dest = (New-Item -ItemType Directory -Path "target\vm-lab\Builds\$tag").FullName
     $archive = "target\vm-lab\Xray-windows-64-v26.12.22.zip"
     if ((Get-FileHash $archive).Hash -ne '911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d') { throw 'Unexpected Xray archive' }
-    tar -xf $archive -C $dest xray.exe LICENSE
+    tar -xf $archive -C $dest xray.exe LICENSE wintun.dll LICENSE-Wintun
     if ($LASTEXITCODE) { throw 'Archive extraction failed' }
+    if ((Get-FileHash "$dest\wintun.dll").Hash -ne 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce') { throw 'Wintun mismatch' }
     $core = (Get-FileHash "$dest\xray.exe").Hash
     if ($core -ne 'ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb') { throw 'Core mismatch' }
     $triple = 'x86_64-pc-windows-msvc'
     $env:RUSTFLAGS = '-C target-feature=+crt-static'
     $features = if ($Portable) { 'portable' } else { 'vm-renderer' }
     $options = @('--locked','--bin','happrs','--target',$triple,'--features',$features)
+    if ($TunCheck) { $options = @('--locked','--bin','happrs','--target',$triple) }
     $buildProfile = 'debug'
     if ($Portable) {
         $buildProfile = 'release'
@@ -45,6 +48,9 @@ try {
     $appHash = (Get-FileHash "$dest\happrs.exe").Hash
     $testHash = (Get-FileHash "$dest\p34-tests.exe").Hash
     $source = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Guest.cs"
+    if ($TunCheck) {
+        $source = (Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P60Guest.cs").Replace('@DLL@',(Get-FileHash "$dest\wintun.dll").Hash)
+    }
     $source.Replace('@APP@',$appHash).Replace('@TEST@',$testHash).Replace('@TAG@',$tag).Replace('@CORE@',$core).Replace('@VERSION@',$version) |
         Set-Content -Encoding UTF8 "$dest\guest.cs"
     $launcherOptions = @()
@@ -52,7 +58,7 @@ try {
     if ($Portable) { $launcherOptions = @('/target:winexe','/define:GUI,PORTABLE') }
     & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 @launcherOptions "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"
     if ($LASTEXITCODE) { throw 'Guest launcher build failed' }
-    if (!$Portable) {
+    if (!$Portable -and !$TunCheck) {
         $links = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Links.cs"
         $links.Replace('@APP@',$appHash).Replace('@TAG@',$tag) | Set-Content -Encoding UTF8 "$dest\links.cs"
         & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$dest\HappRS-Links-$tag.exe" "$dest\links.cs"

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct Options {
+    pub tun: happrs::engine::tun::Options,
     #[cfg(windows)]
     tray: Option<desktop::Tray>,
     startup: Option<bool>,
@@ -55,7 +56,11 @@ impl Client<'_> {
             let modal = Modal::new(Id::unique("command")).show(ctx, |ui| {
                 ui.set_max_width(360.);
                 ui.heading("Запрос из внешней ссылки");
-                ui.label("Подключить выбранный сервер и включить прокси Windows?");
+                ui.label(if self.options.tun.enabled {
+                    "Подключить выбранный сервер через TUN и изменить маршруты и DNS?"
+                } else {
+                    "Подключить выбранный сервер и включить прокси Windows?"
+                });
                 ui.label(name);
                 ui.horizontal(|ui| {
                     if ui.button("Отмена").clicked() {
@@ -192,6 +197,24 @@ impl Client<'_> {
         if self.demo {
             ui.label("Настройки подключений доступны в обычном режиме.");
             return;
+        }
+        if self.real {
+            ui.heading("Режим подключения");
+            ui.add_enabled_ui(self.session_state.phase()==Phase::Idle && self.pending_switch.is_none(),|ui|{
+                let t=&mut self.options.tun;
+                ui.checkbox(&mut t.enabled,"Xray TUN · экспериментальный");
+                if t.enabled{
+                    ui.weak("Только для стенда. Нужны права администратора и wintun.dll. При перезапуске выбран прокси.");
+                    ui.checkbox(&mut t.dual,"IPv4 + IPv6");
+                    if !t.dual{ui.label("Только IPv4. Трафик IPv6 может идти вне туннеля.");}
+                    for (label,field) in [("DNS туннеля · IP",&mut t.dns),("Напрямую · сети CIDR через запятую",&mut t.exclude),("Напрямую · имена процессов через запятую",&mut t.processes)]{
+                        ui.label(label);
+                        ui.add(TextEdit::singleline(field).char_limit(2048).desired_width(ui.available_width()));
+                    }
+                    ui.weak("Исключения действуют в Xray. Запросы на порты 53 и 853 идут через прокси.");
+                    if let Err(e)=t.plan(){ui.colored_label(Color32::LIGHT_RED,e.to_string());}
+                }
+            });
         }
         #[cfg(windows)]
         if self.links.is_some() {

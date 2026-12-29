@@ -121,16 +121,27 @@ impl ValidatedConfig {
     }
     /// Construct a fresh allowlisted configuration. Never forward provider JSON.
     pub fn xray_json(&self) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
-        self.serialize(None)
+        self.serialize(None, None)
     }
     pub fn with_metrics(&self, port: u16) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
+        self.for_session(port, None)
+    }
+    pub fn for_session(
+        &self,
+        port: u16,
+        tun: Option<&super::tun::Plan>,
+    ) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
         let ports = self.attempt.ports;
         if [0, ports.http.port(), ports.socks.port()].contains(&port) {
             return Err(ConfigError::Ports);
         }
-        self.serialize(Some(port))
+        self.serialize(Some(port), tun)
     }
-    fn serialize(&self, metrics: Option<u16>) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
+    fn serialize(
+        &self,
+        metrics: Option<u16>,
+        tun: Option<&super::tun::Plan>,
+    ) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
         use serde_json::json;
         let u = import::parse_uri(&self._uri).ok_or(ConfigError::Invalid)?;
         let field = |key: &str, default: &str| {
@@ -163,6 +174,9 @@ impl ValidatedConfig {
             config["stats"] = json!({});
             config["policy"] =
                 json!({"system":{"statsOutboundUplink":true,"statsOutboundDownlink":true}});
+        }
+        if let Some(plan) = tun {
+            plan.configure(&mut config);
         }
         serde_json::to_vec(&config)
             .map(Zeroizing::new)

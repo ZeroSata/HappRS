@@ -77,7 +77,7 @@ impl Client<'_> {
             match sim.start(
                 &mut self.session_state,
                 server.id,
-                crate::xray::Xray::default(),
+                crate::xray::Xray::new(self.options.tun.clone()),
             ) {
                 Ok(()) => self.active_server = Some(server.clone()),
                 Err(error) => {
@@ -157,7 +157,9 @@ impl Client<'_> {
             p.text(
                 mode.left_center() + vec2(12., 0.),
                 Align2::LEFT_CENTER,
-                if self.real {
+                if self.real && self.options.tun.enabled {
+                    "Xray · TUN"
+                } else if self.real {
                     "Xray · Прокси"
                 } else {
                     "Прокси"
@@ -173,7 +175,9 @@ impl Client<'_> {
                 MUTED,
             );
             ui.interact(mode, Id::unique("mode"), Sense::hover())
-                .on_hover_text(if self.real {
+                .on_hover_text(if self.options.tun.enabled {
+                    "Xray TUN · режим и исключения в настройках"
+                } else if self.real {
                     "HTTP 127.0.0.1:10809 · SOCKS5 127.0.0.1:10808 · без авторизации"
                 } else {
                     "Для Xray запустите HappRS с --xray"
@@ -264,6 +268,12 @@ impl Client<'_> {
                 if self.real && selected.as_ref().is_some_and(|s| !self.candidate(s.id)) =>
             {
                 (false, "Поддерживаются ссылки VLESS TCP/REALITY")
+            }
+            Phase::Idle if self.real && self.options.tun.enabled => {
+                (true, "Запустить TUN и настроить маршруты и DNS")
+            }
+            Phase::Connected(..) if self.real && self.options.tun.enabled => {
+                (true, "Остановить TUN и проверить восстановление сети")
             }
             Phase::Idle if self.real => (true, "Запустить Xray и включить прокси Windows"),
             Phase::Connected(..) if self.real => (true, "Остановить Xray и восстановить прокси"),

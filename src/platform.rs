@@ -5,6 +5,9 @@ pub mod links;
 #[cfg(windows)]
 pub mod proxy;
 #[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod tun;
+#[cfg(windows)]
 #[allow(unsafe_code)] // WinINet and TCP owner APIs.
 pub mod wininet;
 use happrs::diagnostics::Failure;

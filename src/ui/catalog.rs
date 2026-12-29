@@ -458,7 +458,9 @@ impl Client<'_> {
                                     );
                                 }
                                 let status = if active {
-                                    if self.real {
+                                    if self.real && self.options.tun.enabled {
+                                        "Адаптер Xray TUN активен"
+                                    } else if self.real {
                                         "Прокси Windows включён"
                                     } else {
                                         "Активная имитация"

@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $dest = (New-Item -ItemType Directory -Path "$PSScriptRoot\..\..\target\dist\$Tag").FullName
 $zip = "$dest\$Name.zip"
-$payload = @('happrs.exe','xray.exe','LICENSE','LICENSE-circle-flags','LICENSE-lucide','README.txt')
+$payload = @('happrs.exe','xray.exe','wintun.dll','LICENSE-Wintun','LICENSE','LICENSE-circle-flags','LICENSE-lucide','README.txt')
 Copy-Item -LiteralPath "$PSScriptRoot\Portable.txt" -Destination "$Source\README.txt"
 $payload | ForEach-Object {
     "$((Get-FileHash -LiteralPath "$Source\$_" -Algorithm SHA256).Hash)  $_"

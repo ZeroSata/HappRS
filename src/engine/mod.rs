@@ -4,6 +4,7 @@ pub mod mock;
 mod process;
 mod simulation;
 pub mod traffic;
+pub mod tun;
 pub use process::{ProcessEngine, isolated};
 pub use simulation::SessionWorker;
 pub type Simulation = SessionWorker;
@@ -22,6 +23,13 @@ pub enum Health {
 pub enum EngineError {
     Config(config::ConfigError),
     Integrity,
+    TunDriver,
+    TunAdmin,
+    TunBusy,
+    TunNetwork,
+    TunRecovery,
+    TunOptions,
+    TunIpv6,
     Proxy,
     Journal,
     Occupied,
@@ -39,6 +47,15 @@ impl fmt::Display for EngineError {
         out.write_str(match self {
             Self::Config(err) => return err.fmt(out),
             Self::Integrity => "Нужен проверенный xray.exe v26.12.22 рядом с HappRS.",
+            Self::TunDriver => "Нужен проверенный wintun.dll из комплекта HappRS.",
+            Self::TunAdmin => "Для TUN запустите HappRS от имени администратора.",
+            Self::TunBusy => "HappRS-TUN или маршруты туннеля уже заняты.",
+            Self::TunNetwork => "Не удалось подтвердить адаптер, маршруты или DNS TUN.",
+            Self::TunRecovery => {
+                "Проверьте адаптер HappRS-TUN, маршруты и DNS. Повторите проверку."
+            }
+            Self::TunOptions => "Проверьте IP сервера DNS, сети CIDR и имена процессов TUN.",
+            Self::TunIpv6 => "IPv6 отключён в Windows. Выберите IPv4.",
             Self::Proxy => "Не удалось применить прокси Windows или его настройки изменены извне.",
             Self::Journal => "Проверьте журнал восстановления прокси. Повторите восстановление.",
             Self::Occupied => "Порт 10808 или 10809 занят. Освободите его и повторите.",

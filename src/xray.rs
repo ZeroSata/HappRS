@@ -19,7 +19,11 @@ use std::{
 use windows::Security::Cryptography::{Core::HashAlgorithmProvider, CryptographicBuffer};
 
 const SHA256: &str = "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb";
+const WINTUN: &str = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce";
 fn verified(file: &Path) -> Option<File> {
+    verified_hash(file, SHA256)
+}
+fn verified_hash(file: &Path, expected: &str) -> Option<File> {
     // FILE_SHARE_READ denies replacement/writes through process creation.
     let mut image = File::options().read(true).share_mode(1).open(file).ok()?;
     let hash = HashAlgorithmProvider::OpenAlgorithm(&"SHA256".into())
@@ -38,7 +42,7 @@ fn verified(file: &Path) -> Option<File> {
     let digest = CryptographicBuffer::EncodeToHexString(&hash.GetValueAndReset().ok()?).ok()?;
     String::from_utf16(&digest)
         .ok()?
-        .eq_ignore_ascii_case(SHA256)
+        .eq_ignore_ascii_case(expected)
         .then_some(image)
 }
 struct Core {
@@ -48,7 +52,15 @@ struct Core {
     started: Instant,
 }
 impl Core {
+    #[cfg(test)]
     fn spawn(path: &Path, config: ValidatedConfig) -> Result<Self, Error> {
+        Self::start(path, config, None)
+    }
+    fn start(
+        path: &Path,
+        config: ValidatedConfig,
+        tun: Option<&happrs::engine::tun::Plan>,
+    ) -> Result<Self, Error> {
         let _verified = verified(path).ok_or(Error::Integrity)?;
         let ports = config.attempt().ports;
         for addr in [ports.socks, ports.http] {
@@ -56,7 +68,7 @@ impl Core {
         }
         let metrics = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Error::Occupied)?;
         let port = metrics.local_addr().map_err(|_| Error::Occupied)?.port();
-        let bytes = config.with_metrics(port).map_err(Error::Config)?;
+        let bytes = config.for_session(port, tun).map_err(Error::Config)?;
         let mut command = CommandWrap::with_new(path, |cmd| {
             cmd.args(["run", "-config", "stdin:", "-format", "json"])
                 .stdin(Stdio::piped())
@@ -183,10 +195,19 @@ fn parse_metrics(response: &[u8]) -> Option<Counters> {
 }
 #[derive(Default)]
 pub struct Xray {
+    options: happrs::engine::tun::Options,
+    tunnel: Option<platform::tun::Tunnel>,
     lease: Option<Lease>,
     core: Option<Core>,
     state: Option<Health>,
     checked: Option<Instant>,
+}
+impl Xray {
+    pub fn new(options: happrs::engine::tun::Options) -> Self {
+        let mut engine = Self::default();
+        engine.options = options;
+        engine
+    }
 }
 impl Engine for Xray {
     fn counters(&self) -> Counters {
@@ -214,7 +235,16 @@ impl Engine for Xray {
         let path = std::env::current_exe()
             .map_err(|_| Error::Spawn)?
             .with_file_name("xray.exe");
-        self.core = Some(Core::spawn(&path, config)?);
+        if let Some(plan) = self.options.plan()? {
+            let dll = path.with_file_name("wintun.dll");
+            let file = verified_hash(&dll, WINTUN).ok_or(Error::TunDriver)?;
+            self.tunnel = Some(platform::tun::Tunnel::open(&dll, file, plan)?);
+        }
+        self.core = Some(Core::start(
+            &path,
+            config,
+            self.tunnel.as_ref().map(|t| &t.plan),
+        )?);
         self.state = Some(Health::Starting);
         Ok(())
     }
@@ -229,7 +259,16 @@ impl Engine for Xray {
                 if !core.owns()? {
                     return Err(Error::Protocol);
                 }
-                lease.apply(core.ports.http.port())?;
+                if let Some(tun) = &self.tunnel {
+                    if !tun.ready()? {
+                        if core.started.elapsed() > Duration::from_secs(15) {
+                            return Err(Error::TunNetwork);
+                        }
+                        return Ok(Health::Ready);
+                    }
+                } else {
+                    lease.apply(core.ports.http.port())?;
+                }
                 core.alive()?;
                 self.checked = Some(Instant::now());
                 Health::Connected
@@ -242,7 +281,13 @@ impl Engine for Xray {
                     if !core.owns()? {
                         return Err(Error::Protocol);
                     }
-                    lease.verify(core.ports.http.port())?;
+                    if let Some(tun) = &self.tunnel {
+                        if !tun.ready()? {
+                            return Err(Error::TunNetwork);
+                        }
+                    } else {
+                        lease.verify(core.ports.http.port())?;
+                    }
                     self.checked = Some(Instant::now());
                 }
                 Health::Connected
@@ -252,13 +297,19 @@ impl Engine for Xray {
         Ok(state)
     }
     fn stop(&mut self) -> Result<(), Error> {
-        if let Some(lease) = &self.lease {
+        if self.tunnel.is_none()
+            && let Some(lease) = &self.lease
+        {
             lease.recover().map_err(|_| Error::Journal)?;
         }
         if let Some(core) = &mut self.core {
             core.terminate()?;
         }
         self.core = None;
+        if let Some(tun) = &mut self.tunnel {
+            tun.release()?
+        }
+        self.tunnel = None;
         self.lease = None;
         self.state = None;
         Ok(())
@@ -333,9 +384,7 @@ mod lab {
     use crate::platform::proxy::Backend;
     use happrs::session::{Effect, Session};
 
-    #[test]
-    #[ignore = "interactive Hyper-V guest only, temporarily changes the guest LAN proxy"]
-    fn p34_guest() {
+    fn require_guest() {
         // Fail closed on the host even when the ignored test is selected.
         let system = std::env::var_os("SystemRoot").unwrap();
         let info = std::process::Command::new(Path::new(&system).join("System32/reg.exe"))
@@ -355,6 +404,78 @@ mod lab {
                     == Some("HappRS-P3")
         );
         assert!(std::env::var("HAPPRS_GUEST_CHECK").as_deref() == Ok("HappRS-P3"));
+    }
+    #[test]
+    #[ignore = "HappRS-P3 only, temporarily creates a Wintun adapter, routes and DNS"]
+    fn p60_guest() {
+        require_guest();
+        use platform::tun::{Network, Tunnel};
+        let path = std::env::current_exe().unwrap().with_file_name("xray.exe");
+        let dll = path.with_file_name("wintun.dll");
+        let options = happrs::engine::tun::Options {
+            enabled: true,
+            processes: "synthetic.exe".into(),
+            exclude: "192.0.2.0/24".into(),
+            ..Default::default()
+        };
+        let open = || {
+            Tunnel::open(
+                &dll,
+                verified_hash(&dll, WINTUN).unwrap(),
+                options.plan().unwrap().unwrap(),
+            )
+        };
+        let before = Network::read().unwrap();
+        let proxy = wininet::Windows.read().unwrap();
+        let Effect::Launch(a) = Session::default().start(Some(1), 10808, 10809).unwrap() else {
+            panic!()
+        };
+        let link = format!(
+            "vless://11111111-2222-4333-8444-555555555555@127.0.0.1:1?security=reality&sni=test.invalid&pbk={}",
+            "A".repeat(43)
+        );
+        for crash in [false, true] {
+            let mut engine = Xray::new(options.clone());
+            engine.lease = Some(Lease::open().unwrap());
+            engine.tunnel = Some(open().unwrap());
+            assert!(matches!(open(), Err(Error::TunBusy)));
+            println!("Adapter created, conflict rejected");
+            engine.core = Some(
+                Core::start(
+                    &path,
+                    ValidatedConfig::parse(a, &link).unwrap(),
+                    engine.tunnel.as_ref().map(|t| &t.plan),
+                )
+                .unwrap(),
+            );
+            engine.state = Some(Health::Starting);
+            while engine.poll().unwrap() != Health::Connected {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            println!("Ready: routes and DNS verified. Simulated crash: {crash}");
+            assert!(wininet::Windows.read().unwrap() == proxy);
+            if crash {
+                engine.core.as_mut().unwrap().terminate().unwrap();
+                assert_eq!(engine.poll(), Err(Error::Exited));
+            }
+            engine.stop().unwrap();
+            engine.stop().unwrap();
+            assert!(wininet::Windows.read().unwrap() == proxy);
+            assert!(
+                (0..40).any(|_| {
+                    std::thread::sleep(Duration::from_millis(100));
+                    Network::read().is_ok_and(|n| n == before)
+                }),
+                "Routes or DNS changed"
+            );
+            println!("Baseline restored");
+        }
+    }
+
+    #[test]
+    #[ignore = "interactive Hyper-V guest only, temporarily changes the guest LAN proxy"]
+    fn p34_guest() {
+        require_guest();
         let path = std::env::current_exe().unwrap().with_file_name("xray.exe");
         let Effect::Launch(a) = Session::default().start(Some(1), 10808, 10809).unwrap() else {
             panic!()
@@ -385,6 +506,8 @@ mod lab {
         drop(occupied);
         assert!(wininet::Windows.read().unwrap() == before);
         let mut engine = Xray {
+            tunnel: None,
+            options: Default::default(),
             lease: Some(lease),
             core: Some(Core::spawn(&path, ValidatedConfig::parse(a, &link).unwrap()).unwrap()),
             state: Some(Health::Starting),
