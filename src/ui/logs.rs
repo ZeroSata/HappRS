@@ -1,6 +1,9 @@
 use super::*;
 impl Client<'_> {
     pub(super) fn logs(&mut self, ui: &mut Ui) {
+        // The application background stays dark even when Windows uses light mode.
+        *ui.visuals_mut() = Visuals::dark();
+        ui.visuals_mut().override_text_color = Some(Color32::from_gray(225));
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.errors_only, false, "Все события");
             ui.selectable_value(&mut self.errors_only, true, "Ошибки");
