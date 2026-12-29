@@ -206,9 +206,8 @@ fn p61_guest() {
         v6.is_some(),
         curl(v4)
     );
-    let before = Network::read().unwrap();
     let mut results = [false; 7];
-    for (excluded, alternate) in [(false, false), (false, true), (true, false)] {
+    for (excluded, alternate) in [(true, false), (false, false), (false, true)] {
         if alternate {
             if results[0] {
                 continue;
@@ -231,6 +230,7 @@ fn p61_guest() {
             ..Default::default()
         });
         engine.launch(a).unwrap();
+        let before = engine.tunnel.as_ref().unwrap().baseline();
         while engine.poll().unwrap() != Health::Connected {
             thread::sleep(Duration::from_millis(100))
         }

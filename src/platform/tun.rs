@@ -27,7 +27,7 @@ unsafe extern "system" {
     fn IsUserAnAdmin() -> i32;
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq, Clone)]
 pub(crate) struct Network {
     named: Option<u64>,
     up: bool,
@@ -53,6 +53,9 @@ impl Drop for Table {
 }
 impl Network {
     pub(crate) fn read() -> Result<Self, Error> {
+        Self::snapshot(GET_ADAPTERS_ADDRESSES_FLAGS(0))
+    }
+    fn snapshot(flags: GET_ADAPTERS_ADDRESSES_FLAGS) -> Result<Self, Error> {
         let mut network = Self::default();
         let mut size = 16384;
         let mut buf;
@@ -63,13 +66,7 @@ impl Network {
             buf = vec![0u64; (size as usize).div_ceil(8)];
             // SAFETY: aligned, writable storage for at least size bytes.
             let status = unsafe {
-                GetAdaptersAddresses(
-                    0,
-                    GAA_FLAG_INCLUDE_ALL_INTERFACES,
-                    None,
-                    Some(buf.as_mut_ptr().cast()),
-                    &mut size,
-                )
+                GetAdaptersAddresses(0, flags, None, Some(buf.as_mut_ptr().cast()), &mut size)
             };
             if status == ERROR_BUFFER_OVERFLOW.0 {
                 continue;
@@ -166,6 +163,7 @@ impl Network {
             && !self.routes.iter().any(|r| r.0 == id)
     }
 }
+type Open = unsafe extern "system" fn(*const u16) -> *mut c_void;
 type Create =
     unsafe extern "system" fn(*const u16, *const u16, *const windows::core::GUID) -> *mut c_void;
 type Close = unsafe extern "system" fn(*mut c_void);
@@ -182,9 +180,9 @@ impl Drop for Module {
 struct Adapter {
     handle: *mut c_void,
     close: Close,
-    _module: Module,
-    _file: File,
 }
+// SAFETY: Windows DLL references are process-wide and may be freed on another thread.
+unsafe impl Send for Module {}
 // SAFETY: Wintun adapter handles are not thread-affine. One exclusive owner.
 unsafe impl Send for Adapter {}
 impl Drop for Adapter {
@@ -195,6 +193,8 @@ impl Drop for Adapter {
 }
 pub struct Tunnel {
     adapter: Option<Adapter>,
+    _module: Module,
+    _file: File,
     id: u64,
     before: Network,
     pub plan: Plan,
@@ -211,7 +211,17 @@ impl Tunnel {
             .open_subkey(r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters")
             .and_then(|k| k.get_value::<u32, _>("DisabledComponents"))
             .unwrap_or(0);
-        before.check(&plan, admin, disabled & 16 == 0)?;
+        #[cfg(test)]
+        {
+            let all = Network::snapshot(GAA_FLAG_INCLUDE_ALL_INTERFACES)?;
+            println!(
+                "Preflight: name={}, all={}, up={}, split routes={}",
+                before.named.is_some(),
+                all.named.is_some(),
+                before.up,
+                before.routes.iter().filter(|r| r.1.ends_with("/1")).count()
+            );
+        }
         // SAFETY: absolute path to the pinned, write-locked x64 DLL. Signatures
         // match wintun.h, module and file outlive the adapter and all calls.
         unsafe {
@@ -233,25 +243,48 @@ impl Tunnel {
             let luid = std::mem::transmute::<unsafe extern "system" fn() -> isize, Luid>(symbol(
                 s!("WintunGetAdapterLUID"),
             )?);
+            // A disconnected IP Helper record can outlive the driver device.
+            // Never reuse an adapter opened by name. Wintun closes the borrowed
+            // handle without deleting it and schedules its own orphan cleanup.
+            let open = std::mem::transmute::<unsafe extern "system" fn() -> isize, Open>(symbol(
+                s!("WintunOpenAdapter"),
+            )?);
+            let existing = open(w!("HappRS-TUN").0);
+            if !existing.is_null() {
+                close(existing);
+                return Err(Error::TunBusy);
+            }
+            let mut before = before;
+            if before.named.is_some() && !before.up {
+                for _ in 0..30 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    before = Network::read()?;
+                    if before.named.is_none() {
+                        break;
+                    }
+                }
+            }
+            before.check(&plan, admin, disabled & 16 == 0)?;
             let handle = create(w!("HappRS-TUN").0, w!("HappRS").0, ptr::null());
             if handle.is_null() {
                 return Err(Error::TunDriver);
             }
-            let adapter = Adapter {
-                handle,
-                close,
-                _module: module,
-                _file: file,
-            };
+            let adapter = Adapter { handle, close };
             let mut id = NET_LUID_LH::default();
             luid(handle, &mut id);
             Ok(Self {
                 adapter: Some(adapter),
+                _module: module,
+                _file: file,
                 id: id.Value,
                 before,
                 plan,
             })
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn baseline(&self) -> Network {
+        self.before.clone()
     }
     pub fn ready(&self) -> Result<bool, Error> {
         Ok(Network::read()?.ready(self.id, &self.plan))
