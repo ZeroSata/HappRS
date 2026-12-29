@@ -379,12 +379,14 @@ mod tests {
     }
 }
 #[cfg(test)]
+mod live;
+#[cfg(test)]
 mod lab {
     use super::*;
     use crate::platform::proxy::Backend;
     use happrs::session::{Effect, Session};
 
-    fn require_guest() {
+    pub(super) fn require_guest() {
         // Fail closed on the host even when the ignored test is selected.
         let system = std::env::var_os("SystemRoot").unwrap();
         let info = std::process::Command::new(Path::new(&system).join("System32/reg.exe"))

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck)
+param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location "$PSScriptRoot\..\.."
@@ -9,8 +9,9 @@ try {
     if ($LASTEXITCODE -or $head -notmatch '^[a-f0-9]{7,40}$') { throw 'Missing commit' }
     $dirty = git status --porcelain -- src tests Cargo.toml Cargo.lock build.rs assets
     if ($LASTEXITCODE -or $dirty) { throw 'Uncommitted Rust sources' }
+    if ($LiveTun) { $TunCheck = $true }
     if ($TunCheck -and ($Portable -or $Graphical)) { throw 'Use -TunCheck alone' }
-    $prefix = if ($TunCheck) { 'P60' } elseif ($Portable) { 'P50' } else { 'P34' }
+    $prefix = if ($LiveTun) { 'P61' } elseif ($TunCheck) { 'P60' } elseif ($Portable) { 'P50' } else { 'P34' }
     $tag = "$prefix-$head-$(Get-Date -Format yyyyMMddHHmmss)"
     $dest = (New-Item -ItemType Directory -Path "target\vm-lab\Builds\$tag").FullName
     $archive = "target\vm-lab\Xray-windows-64-v26.12.22.zip"
@@ -54,6 +55,7 @@ try {
     $source.Replace('@APP@',$appHash).Replace('@TEST@',$testHash).Replace('@TAG@',$tag).Replace('@CORE@',$core).Replace('@VERSION@',$version) |
         Set-Content -Encoding UTF8 "$dest\guest.cs"
     $launcherOptions = @()
+    if ($LiveTun) { $launcherOptions = @('/define:LIVE_TUN') }
     if ($Graphical) { $launcherOptions = @('/target:winexe','/define:GUI') }
     if ($Portable) { $launcherOptions = @('/target:winexe','/define:GUI,PORTABLE') }
     & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 @launcherOptions "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"
