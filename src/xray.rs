@@ -371,6 +371,19 @@ mod lab {
         let lease = Lease::open().unwrap();
         lease.recover().unwrap();
         let before = wininet::Windows.read().unwrap();
+        assert_eq!(
+            before.flags & 2,
+            0,
+            "guest must start with manual proxy disabled"
+        );
+        assert!(matches!(Lease::open(), Err(Error::Busy)));
+        let occupied = TcpListener::bind(a.ports.http).unwrap();
+        assert!(matches!(
+            Core::spawn(&path, ValidatedConfig::parse(a, &link).unwrap()),
+            Err(Error::Occupied)
+        ));
+        drop(occupied);
+        assert!(wininet::Windows.read().unwrap() == before);
         let mut engine = Xray {
             lease: Some(lease),
             core: Some(Core::spawn(&path, ValidatedConfig::parse(a, &link).unwrap()).unwrap()),
@@ -395,5 +408,9 @@ mod lab {
         core.terminate().unwrap();
         assert!(recovered.unwrap() && wininet::Windows.read().unwrap() == before);
         pending.unwrap();
+        assert!(TcpListener::bind(a.ports.http).is_ok());
+        assert!(TcpListener::bind(a.ports.socks).is_ok());
+        platform::proxy::guest_proxy_matrix();
+        assert!(wininet::Windows.read().unwrap() == before);
     }
 }

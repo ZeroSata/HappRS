@@ -49,7 +49,7 @@ impl Lease {
     }
 }
 impl<B: Backend> Lease<B> {
-    fn acquire(dir: &Path, backend: B) -> Result<Self, Error> {
+    pub(super) fn acquire(dir: &Path, backend: B) -> Result<Self, Error> {
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -127,6 +127,49 @@ impl<B: Backend> Lease<B> {
         }
         self.clear()?;
         Ok(true)
+    }
+}
+
+// Called only after the ignored guest test has verified the Hyper-V machine name.
+#[cfg(test)]
+pub(crate) fn guest_proxy_matrix() {
+    use std::net::TcpListener;
+    // Keep an outer recovery journal for the original Windows settings while
+    // the inner lease treats a synthetic loopback proxy as the existing one.
+    let outer = Lease::open().unwrap();
+    let socket = || TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let listeners = [socket(), socket(), socket()];
+    let [prior, ours, external] = listeners.each_ref().map(|s| s.local_addr().unwrap().port());
+    let dir = std::env::temp_dir().join(format!("happrs-matrix-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let inner = Lease::acquire(&dir, Windows).unwrap();
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        outer.apply(prior).unwrap();
+        inner.apply(ours).unwrap();
+        assert!(inner.recover().unwrap());
+        outer.verify(prior).unwrap();
+        inner.apply(ours).unwrap();
+        Windows
+            .write(&Settings::local(ours), &Settings::local(external))
+            .unwrap();
+        assert_eq!(inner.verify(ours), Err(Error::Proxy));
+        assert!(inner.recover().unwrap());
+        assert!(!inner.recover().unwrap());
+        inner.verify(external).unwrap();
+    }));
+    // Undo only the test's own writes, including on an assertion failure.
+    let current = Windows.read().unwrap();
+    if current == Settings::local(external) || current == Settings::local(ours) {
+        Windows.write(&current, &Settings::local(prior)).unwrap();
+    }
+    outer.recover().unwrap();
+    drop(inner);
+    for name in ["proxy.lock", "proxy.db"] {
+        std::fs::remove_file(dir.join(name)).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+    if let Err(payload) = run {
+        std::panic::resume_unwind(payload);
     }
 }
 

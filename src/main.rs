@@ -1,4 +1,8 @@
 #![deny(unsafe_code)]
+#![cfg_attr(
+    all(windows, feature = "portable", not(test)),
+    windows_subsystem = "windows"
+)]
 mod jobs;
 mod latency;
 mod logbook;
@@ -23,7 +27,8 @@ fn launch() -> Result<(), Failure> {
             .ok_or(Failure::Mode)?;
         return platform::links::deliver(zeroize::Zeroizing::new(link)).map_err(|_| Failure::Link);
     }
-    let renderer = if std::env::args_os().any(|a| a == "--wgpu") {
+    let portable = cfg!(all(windows, feature = "portable")) && std::env::args_os().len() == 1;
+    let renderer = if portable || std::env::args_os().any(|a| a == "--wgpu") {
         #[cfg(feature = "vm-renderer")]
         {
             eframe::Renderer::Wgpu
@@ -43,7 +48,7 @@ fn launch() -> Result<(), Failure> {
     };
     let demo = std::env::args_os().any(|a| a == "--demo");
     let simulate = std::env::args_os().any(|a| a == "--simulate");
-    let real = std::env::args_os().any(|a| a == "--xray");
+    let real = portable || std::env::args_os().any(|a| a == "--xray");
     let listen = std::env::args_os().any(|a| a == "--listen-links");
     if (listen && (!cfg!(windows) || demo))
         || (real && (demo || simulate || !cfg!(windows)))
@@ -106,7 +111,12 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    match diagnostics::run(&mut std::io::stderr(), launch) {
+    let result = diagnostics::run(&mut std::io::stderr(), launch);
+    #[cfg(all(windows, feature = "portable"))]
+    if let Err(failure) = result {
+        platform::startup_error(failure);
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Window) => ExitCode::from(2),
         Err(Failure::Storage) => ExitCode::from(3),

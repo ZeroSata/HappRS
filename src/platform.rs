@@ -3,10 +3,23 @@ pub mod links;
 #[cfg(windows)]
 pub mod proxy;
 #[cfg(windows)]
-#[allow(unsafe_code)] // Only this module crosses Win32's raw FFI boundary.
+#[allow(unsafe_code)] // WinINet and TCP owner APIs.
 pub mod wininet;
 use happrs::diagnostics::Failure;
 use std::path::PathBuf;
+#[cfg(all(windows, feature = "portable"))]
+#[allow(unsafe_code)]
+pub fn startup_error(error: Failure) {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
+        core::{HSTRING, w},
+    };
+    let text = HSTRING::from(error.to_string());
+    // SAFETY: caption and error text live for the entire synchronous call.
+    unsafe {
+        let _ = MessageBoxW(None, &text, w!("HappRS"), MB_OK | MB_ICONERROR);
+    }
+}
 pub fn data_dir() -> Result<PathBuf, Failure> {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)

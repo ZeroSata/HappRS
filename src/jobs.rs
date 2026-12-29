@@ -144,7 +144,10 @@ impl Drop for Job {
 #[cfg(test)]
 impl Job {
     pub fn failed_import(message: &'static str) -> Self {
-        let worker = std::thread::spawn(move || Err((message.into(), Event::Import)));
+        Self::completed(Err((message.into(), Event::Import)))
+    }
+    pub fn completed(result: Outcome) -> Self {
+        let worker = std::thread::spawn(move || result);
         while !worker.is_finished() {
             std::thread::yield_now();
         }

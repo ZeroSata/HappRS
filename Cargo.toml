@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+portable = ["vm-renderer", "windows/Win32_UI_WindowsAndMessaging"]
 vm-renderer = ["eframe/wgpu_no_default_features", "dep:wgpu"]
 
 [dependencies]

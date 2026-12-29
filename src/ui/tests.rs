@@ -411,6 +411,13 @@ fn explicit_demo_and_close_wait_for_worker() {
         .unwrap()
         .start(&mut app.session_state, 11, Waiting)
         .unwrap();
+    assert_eq!(
+        app.worker
+            .as_mut()
+            .unwrap()
+            .start(&mut app.session_state, 11, Waiting),
+        Err(EngineError::Busy)
+    );
     app.pending_switch = Some(23);
     let frame = |app: &mut Client, close: bool| {
         let mut input = RawInput {
@@ -544,4 +551,94 @@ fn p43_error_categories_and_actions() {
     }
     assert_eq!(journal.rows(false).count(), 200);
     assert_eq!(journal.rows(true).count(), 0);
+}
+
+#[test]
+fn p44_clean_subscription_restart_refresh_and_active_removal() {
+    use happrs::{
+        session::{Effect, Event as Step},
+        storage,
+        subscriptions::{DownloadError, update},
+    };
+    use std::{sync::atomic::AtomicBool, time::Instant};
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    assert!(storage::load(&mut db, false).unwrap().groups.is_empty());
+    let fixture = |req, body: Result<&str, DownloadError>, db: &mut rusqlite::Connection| {
+        update(
+            db,
+            req,
+            &AtomicBool::new(false),
+            |bytes, _| Ok(bytes.to_vec()),
+            |_| {
+                body.as_ref()
+                    .map(|text| (text.to_string(), Default::default()))
+                    .map_err(|e| e.to_string())
+            },
+        )
+    };
+    let first = "socks://first.invalid:1234#Alpha";
+    let second = "socks://second.invalid:1234#Beta";
+    let mut data = fixture(
+        Request::Add {
+            name: "Fixture".into(),
+            input: "https://fixture.invalid/list".into(),
+            remote: true,
+        },
+        Ok(&format!("{first}\n{second}")),
+        &mut db,
+    )
+    .unwrap();
+    let source = data.groups[0].id;
+    let id = data.groups[0].nodes[1].id;
+    let mut job = Job::default();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let frame = |app: &mut Client| draw_frame(&ctx, app, vec2(1002., 726.), 1.);
+    {
+        let mut app = Client::new(&mut data, false, &mut job);
+        app.choose_server(id);
+        app.query = "alpha".into();
+        frame(&mut app);
+        let shapes = frame(&mut app);
+        assert!(
+            shapes
+                .iter()
+                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text().contains("Alpha")))
+        );
+        assert_eq!(app.data.groups[0].matching("alpha").len(), 1);
+        app.query.clear();
+        frame(&mut app);
+        storage::save(&mut db, app.data).unwrap();
+    }
+    let mut loaded = storage::load(&mut db, false).unwrap();
+    assert_eq!(loaded.selected, Some(id));
+    let mut app = Client::new(&mut loaded, false, &mut job);
+    let Effect::Launch(a) = app.session_state.start(Some(id), 10808, 10809).unwrap() else {
+        panic!()
+    };
+    for event in [Step::InputsReady, Step::ProxyApplied] {
+        app.session_state.handle(a.id, event, Instant::now());
+    }
+    frame(&mut app);
+    let refresh = |body, db: &mut rusqlite::Connection| fixture(Request::Refresh(source), body, db);
+    let reordered = format!("{second}\n{first}");
+    *app.job = Job::completed(Ok(refresh(Ok(&reordered), &mut db).unwrap()));
+    frame(&mut app);
+    assert_eq!(app.data.selected, Some(id));
+    assert_eq!(app.data.groups[0].nodes[0].id, id);
+    assert!(refresh(Err(DownloadError::Timeout), &mut db).is_err());
+    let kept = storage::load(&mut db, false).unwrap();
+    assert_eq!(kept.selected, Some(id));
+    assert_eq!(kept.groups[0].nodes.len(), 2);
+    *app.job = Job::completed(Ok(refresh(Ok(first), &mut db).unwrap()));
+    frame(&mut app);
+    assert!(app.message.contains("Сервер удалён"));
+    assert!(matches!(app.session_state.phase(), Phase::Connected(..)));
+    assert_eq!(app.active_server.as_ref().unwrap().id, id);
+    assert_eq!(app.data.selected, None);
+    for event in [Step::Stop, Step::Cleaned] {
+        app.session_state.handle(a.id, event, Instant::now());
+    }
+    frame(&mut app);
+    assert!(app.active_server.is_none() && app.data.selected.is_none());
 }

@@ -50,6 +50,10 @@ class P34Guest {
             "VirtualMachineName", null), "HappRS-P3")) {
             Console.WriteLine("Only for HappRS-P3."); return 1;
         }
+#if PORTABLE
+        var control = new Uri("https://example.com/");
+        var baseline = WebRequest.GetSystemWebProxy().GetProxy(control);
+#endif
         string app = Verify("happrs.exe", "@APP@");
         string tests = Verify("p34-tests.exe", "@TEST@");
         Verify("xray.exe", "@CORE@");
@@ -69,7 +73,11 @@ class P34Guest {
                 return 2;
             }
         }
+#if PORTABLE
+        check.Arguments = "--test-threads=1";
+#else
         check.Arguments = "p43_ --test-threads=1";
+#endif
         using (var test = Process.Start(check)) {
             test.WaitForExit();
             if (test.ExitCode != 0) {
@@ -86,12 +94,37 @@ class P34Guest {
         Check("Microsoft direct, HappRS", ms, null, true, "");
         bool direct = Check("Control direct", example, null, true, body);
         if (!direct) { Console.WriteLine("Direct control unavailable. Route not verified."); return 3; }
+#if PORTABLE
+        string build = Convert.ToString(Registry.GetValue(
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion","CurrentBuildNumber","?"));
+        System.Windows.Forms.MessageBox.Show(
+            "Windows build " + build + "\nSHA256, guest proxy, recovery, diagnostics and HTTPS passed.\nOpening portable HappRS.",
+            "HappRS @TAG@");
+        var start = new ProcessStartInfo(app);
+#else
         var start = new ProcessStartInfo(app, "--wgpu --xray --listen-links");
+#endif
         start.UseShellExecute = false;
         start.WorkingDirectory = Root;
 #if GUI
         start.CreateNoWindow = true;
+#if PORTABLE
+        using (var client = Process.Start(start)) {
+            client.WaitForExit();
+            if (client.ExitCode != 0) return 6;
+        }
+        if (WebRequest.GetSystemWebProxy().GetProxy(control) != baseline) return 7;
+        foreach (var proc in Process.GetProcessesByName("xray")) {
+            using (proc) {
+                if (!proc.HasExited && String.Equals(proc.MainModule.FileName,
+                    Path.Combine(Root, "xray.exe"), StringComparison.OrdinalIgnoreCase)) return 8;
+            }
+        }
+        System.Windows.Forms.MessageBox.Show("Normal exit. Proxy route restored. No package Xray process.", "HappRS @TAG@");
+        return 0;
+#else
         using (Process.Start(start)) { return 0; }
+#endif
 #else
         using (var client = Process.Start(start)) {
             Console.WriteLine("Import only inside HappRS. Select VLESS TCP REALITY and click power.");
@@ -118,7 +151,7 @@ class P34Guest {
         try { code = Run(); }
         catch (Exception) { code = 4; }
         if (code != 0) System.Windows.Forms.MessageBox.Show(
-            "Lab check failed (" + code + "). 1 VM, 2 proxy recovery, 3 HTTPS, 4 package, 5 diagnostics.",
+            "Lab check failed (" + code + "). 1 VM, 2 proxy recovery, 3 HTTPS, 4 package, 5 diagnostics, 6 client, 7 system proxy, 8 core still active.",
             "HappRS @TAG@");
         return code;
 #else
