@@ -19,6 +19,7 @@ pub enum Event {
     Switch,
     Launch,
     Connected,
+    TunConnected,
     Idle,
     Recovery,
     Engine(EngineError),
@@ -78,6 +79,11 @@ impl Event {
             }
             Switch => ("Сеанс", false, "Запрошена смена сервера".into()),
             Launch => ("Xray", false, "Запуск ядра".into()),
+            TunConnected => (
+                "Windows",
+                false,
+                "Xray TUN · адаптер, маршруты и DNS проверены".into(),
+            ),
             Connected => ("Windows", false, "Локальный прокси включён".into()),
             Idle => ("Сеанс", false, "Сеанс завершён".into()),
             Recovery => (
@@ -88,7 +94,13 @@ impl Event {
             Engine(e) => {
                 let (kind, hint) = match e {
                     E::Occupied => ("Порты", ""),
-                    E::Journal | E::Cleanup => ("Восстановление", ""),
+                    E::TunAdmin
+                    | E::TunBusy
+                    | E::TunDriver
+                    | E::TunIpv6
+                    | E::TunNetwork
+                    | E::TunOptions => ("TUN", ""),
+                    E::Journal | E::Cleanup | E::TunRecovery => ("Восстановление", ""),
                     E::Proxy => ("Windows", " Проверьте системный прокси."),
                     E::Config(_) | E::Profile => ("Профиль", " Выберите совместимый сервер."),
                     E::Busy => ("Сеанс", " Завершите предыдущий сеанс."),

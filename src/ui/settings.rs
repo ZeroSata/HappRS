@@ -200,19 +200,30 @@ impl Client<'_> {
         }
         if self.real {
             ui.heading("Режим подключения");
-            ui.add_enabled_ui(self.session_state.phase()==Phase::Idle && self.pending_switch.is_none(),|ui|{
-                let t=&mut self.options.tun;
-                ui.checkbox(&mut t.enabled,"Xray TUN · экспериментальный");
-                if t.enabled{
+            let editable =
+                self.session_state.phase() == Phase::Idle && self.pending_switch.is_none();
+            ui.add_enabled_ui(editable, |ui| {
+                let t = &mut self.options.tun;
+                ui.checkbox(&mut t.enabled, "Xray TUN · экспериментальный");
+                if t.enabled {
                     ui.weak("Только для стенда. Нужны права администратора и wintun.dll. При перезапуске выбран прокси.");
-                    ui.checkbox(&mut t.dual,"IPv4 + IPv6");
-                    if !t.dual{ui.label("Только IPv4. Трафик IPv6 может идти вне туннеля.");}
-                    for (label,field) in [("DNS туннеля · IP",&mut t.dns),("Напрямую · сети CIDR через запятую",&mut t.exclude),("Напрямую · имена процессов через запятую",&mut t.processes)]{
+                    ui.checkbox(&mut t.dual, "IPv4 + IPv6");
+                    if !t.dual {
+                        ui.label("Только IPv4. Трафик IPv6 может идти вне туннеля.");
+                    }
+                    let fields = [
+                        ("DNS туннеля · IP", &mut t.dns),
+                        ("Напрямую · сети CIDR через запятую", &mut t.exclude),
+                        ("Напрямую · имена процессов через запятую", &mut t.processes),
+                    ];
+                    for (label, field) in fields {
                         ui.label(label);
                         ui.add(TextEdit::singleline(field).char_limit(2048).desired_width(ui.available_width()));
                     }
                     ui.weak("Исключения действуют в Xray. Запросы на порты 53 и 853 идут через прокси.");
-                    if let Err(e)=t.plan(){ui.colored_label(Color32::LIGHT_RED,e.to_string());}
+                    if let Err(e) = t.plan() {
+                        ui.colored_label(Color32::LIGHT_RED, e.to_string());
+                    }
                 }
             });
         }

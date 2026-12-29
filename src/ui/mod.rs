@@ -233,6 +233,9 @@ impl<'a> Client<'a> {
             }
             if self.real && before != self.session_state.phase() {
                 match self.session_state.phase() {
+                    Phase::Connected(..) if self.options.tun.enabled => {
+                        self.journal.push(Record::TunConnected)
+                    }
                     Phase::Connected(..) => self.journal.push(Record::Connected),
                     Phase::Idle => self.journal.push(Record::Idle),
                     Phase::NeedsRecovery(_) => self.journal.push(Record::Recovery),
