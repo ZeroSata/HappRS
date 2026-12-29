@@ -148,6 +148,8 @@ impl Client<'_> {
                     let mut nodes = g.matching(&q);
                     if self.latency.sorted && self.latency.has_results() {
                         nodes.sort_by_cached_key(|n| self.latency.rank(n.id));
+                    } else if self.schedule.policy(g.id).alphabet {
+                        nodes.sort_by_cached_key(|n| n.name.to_lowercase());
                     }
                     if !q.is_empty() && nodes.is_empty() {
                         continue;
@@ -263,7 +265,9 @@ impl Client<'_> {
                             false,
                         )
                         .clicked()
-                            && let Err(err) = self.job.start(Request::Refresh(g.id))
+                            && let Err(err) = self
+                                .job
+                                .start_with(Request::Refresh(g.id), self.schedule.policy(g.id))
                         {
                             self.job.failed = Some((g.id, err));
                         }
@@ -294,7 +298,10 @@ impl Client<'_> {
                                     .add_enabled(!self.job.busy(), Button::new("Обновить подписку"))
                                     .clicked()
                             {
-                                if let Err(e) = self.job.start(Request::Refresh(g.id)) {
+                                if let Err(e) = self
+                                    .job
+                                    .start_with(Request::Refresh(g.id), self.schedule.policy(g.id))
+                                {
                                     self.job.failed = Some((g.id, e))
                                 }
                                 ui.close();
@@ -328,7 +335,9 @@ impl Client<'_> {
                         {
                             ui.colored_label(Color32::LIGHT_RED, error);
                             if ui.button("Повторить").clicked()
-                                && let Err(err) = self.job.start(Request::Refresh(g.id))
+                                && let Err(err) = self
+                                    .job
+                                    .start_with(Request::Refresh(g.id), self.schedule.policy(g.id))
                             {
                                 self.job.failed = Some((g.id, err));
                             }

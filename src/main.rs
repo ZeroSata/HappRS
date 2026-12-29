@@ -7,6 +7,7 @@ mod jobs;
 mod latency;
 mod logbook;
 mod platform;
+mod schedule;
 mod ui;
 #[cfg(windows)]
 mod xray;
@@ -49,7 +50,7 @@ fn launch() -> Result<(), Failure> {
     let demo = std::env::args_os().any(|a| a == "--demo");
     let simulate = std::env::args_os().any(|a| a == "--simulate");
     let real = portable || std::env::args_os().any(|a| a == "--xray");
-    let listen = std::env::args_os().any(|a| a == "--listen-links");
+    let listen = portable || std::env::args_os().any(|a| a == "--listen-links");
     if (listen && (!cfg!(windows) || demo))
         || (real && (demo || simulate || !cfg!(windows)))
         || (simulate && !demo)
@@ -57,6 +58,16 @@ fn launch() -> Result<(), Failure> {
     {
         return Err(Failure::Mode);
     }
+    #[cfg(windows)]
+    let instance = if listen {
+        match platform::links::Instance::claim() {
+            Ok(instance) => Some(instance),
+            Err(_) if platform::links::existing().map_err(|_| Failure::Link)? => return Ok(()),
+            Err(_) => return Err(Failure::Link),
+        }
+    } else {
+        None
+    };
     #[cfg(windows)]
     if !demo
         && platform::database(false)?
@@ -76,6 +87,11 @@ fn launch() -> Result<(), Failure> {
         rusqlite::Connection::open(platform::database(demo)?).map_err(|_| Failure::Storage)?;
     let mut catalog =
         storage::load_with(&mut db, demo, platform::protect).map_err(|_| Failure::Storage)?;
+    let schedule = if demo {
+        Default::default()
+    } else {
+        schedule::Schedule::load(&db).map_err(|_| Failure::Storage)?
+    };
     let mut job = jobs::Job::default();
     let worker = &mut job;
     let state = &mut catalog;
@@ -86,9 +102,11 @@ fn launch() -> Result<(), Failure> {
             ui::theme::install(&cc.egui_ctx);
             let mut app = ui::Client::new(state, demo, worker);
             #[cfg(windows)]
-            if listen {
-                app.listen(platform::links::listen(cc.egui_ctx.clone())?);
+            if let Some(instance) = instance {
+                app.listen(instance.attach(cc.egui_ctx.clone()));
+                app.desktop(cc.egui_ctx.clone(), portable && schedule.auto_connect);
             }
+            app.schedule = schedule;
             if simulate {
                 app.enable_simulation();
             }

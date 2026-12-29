@@ -96,6 +96,8 @@ impl Client<'_> {
         if let Some(id) = self.restore_focus.take() {
             ctx.memory_mut(|mem| mem.request_focus(id));
         }
+        self.kind = Default::default();
+        self.paste = false;
         self.form_open = false;
         self.from_browser = false;
         if self.links.is_some() {
@@ -123,6 +125,7 @@ impl Client<'_> {
             }
             let mut close = false;
             let m = modal(ctx, "add").show(ctx, |ui| {
+                *ui.visuals_mut() = Visuals::dark();
                 ui.set_width((ctx.content_rect().width() - 110.).clamp(280., 730.));
                 close = heading(ui, "Добавить конфигурацию");
                 ui.add_space(12.);
@@ -132,18 +135,7 @@ impl Client<'_> {
                         ui.spacing_mut().item_spacing.y = 9.;
                         ui.add_enabled_ui(!self.submitting, |ui| {
                             ui.label("Тип");
-                            ComboBox::from_id_salt("type")
-                                .width(ui.available_width())
-                                .height(100.)
-                                .selected_text(if self.remote {
-                                    "Подписка"
-                                } else {
-                                    "Конфигурации"
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.remote, true, "Подписка");
-                                    ui.selectable_value(&mut self.remote, false, "Конфигурации");
-                                });
+                            self.input_mode(ui);
                             ui.label("Название группы (необязательно)");
                             ui.add(
                                 TextEdit::singleline(&mut self.name)
@@ -155,7 +147,11 @@ impl Client<'_> {
                                 ui.label(if self.remote {
                                     "URL подписки HTTPS"
                                 } else {
-                                    "Список ссылок, JSON или Base64"
+                                    if self.kind == intake::Kind::Json {
+                                        "JSON · объект или массив"
+                                    } else {
+                                        "Список ссылок, JSON или Base64"
+                                    }
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let (r, _) =
@@ -186,15 +182,32 @@ impl Client<'_> {
                                     .char_limit(happrs::import::LIMIT)
                                     .password(!self.reveal),
                             );
-                            if self.paste {
-                                self.paste = false;
-                                field.request_focus();
-                                ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+                            if field.changed() && self.kind == intake::Kind::Standard {
+                                let was_remote = self.remote;
+                                let draft = self.input.trim_start();
+                                if draft.starts_with(['{', '[']) {
+                                    self.kind = intake::Kind::Json;
+                                    self.remote = false;
+                                } else if !self.remote
+                                    && happrs::subscriptions::subscription_host(draft.trim())
+                                        .is_some()
+                                {
+                                    self.remote = true;
+                                }
+                                if was_remote != self.remote {
+                                    ui.memory_mut(|m| {
+                                        m.request_focus(Id::unique(("draft", self.remote)))
+                                    });
+                                }
                             }
-                            if self.from_browser && self.remote
-                                && let Some(host) = happrs::subscriptions::subscription_host(self.input.trim())
+                            if self.remote
+                                && let Some(host) =
+                                    happrs::subscriptions::subscription_host(self.input.trim())
                             {
-                                ui.colored_label(Color32::LIGHT_BLUE, format!("Ссылка из браузера. Проверьте адрес сервера перед добавлением — {host}"));
+                                ui.colored_label(
+                                    Color32::LIGHT_BLUE,
+                                    format!("Проверьте адрес сервера перед добавлением — {host}"),
+                                );
                             }
                             ui.weak(if self.remote {
                                 "Адрес будет защищён для текущего пользователя Windows."
@@ -235,6 +248,32 @@ impl Client<'_> {
                         {
                             self.form_error.clear();
                             self.reveal = false;
+                            if self.kind == intake::Kind::Json
+                                || self
+                                    .input
+                                    .trim()
+                                    .get(..7)
+                                    .is_some_and(|s| s.eq_ignore_ascii_case("happ://"))
+                            {
+                                match intake::classify(&self.input, self.kind == intake::Kind::Json)
+                                {
+                                    Ok((remote, s)) => {
+                                        self.remote = remote;
+                                        self.input = s;
+                                        if remote {
+                                            self.form_error =
+                                                "Проверьте адрес и подтвердите добавление.".into();
+                                            return;
+                                        }
+                                    }
+                                    Err(msg) => {
+                                        self.form_error = msg.into();
+                                        self.show_error = true;
+                                        self.journal.push(Record::Import);
+                                        return;
+                                    }
+                                }
+                            }
                             match self.job.start(Request::Add {
                                 name: self.name.clone(),
                                 input: self.input.clone(),

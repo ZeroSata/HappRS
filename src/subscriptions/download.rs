@@ -73,6 +73,9 @@ impl From<reqwest::Error> for DownloadError {
 type Response = Result<(String, Metadata), DownloadError>;
 
 pub fn fetch(address: &str, cancel: &AtomicBool) -> Response {
+    fetch_timed(address, cancel, 15)
+}
+pub fn fetch_timed(address: &str, cancel: &AtomicBool, seconds: u32) -> Response {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -80,7 +83,7 @@ pub fn fetch(address: &str, cancel: &AtomicBool) -> Response {
     let result = runtime.block_on(async {
         let client = builder()
             .https_only(true)
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(seconds.clamp(5, 60).into()))
             .build()?;
         receive(client, address, cancel).await
     });

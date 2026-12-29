@@ -23,19 +23,33 @@ pub struct Job {
 }
 impl Job {
     pub fn start(&mut self, req: Request) -> Result<(), String> {
+        self.start_with(req, Default::default())
+    }
+    pub fn start_with(
+        &mut self,
+        req: Request,
+        policy: crate::schedule::Policy,
+    ) -> Result<(), String> {
         let source = match &req {
             Request::Refresh(id) => Some(*id),
             _ => None,
         };
         self.spawn(false, source, move |db, stop| {
             let mut failure = Event::Import;
-            subscriptions::update(db, req, stop, platform::protect, |address| {
-                subscriptions::fetch(address, stop).map_err(|e| {
-                    let msg = e.to_string();
-                    failure = Event::Download(e);
-                    msg
-                })
-            })
+            subscriptions::update_checked(
+                db,
+                req,
+                stop,
+                platform::protect,
+                |address| {
+                    subscriptions::fetch_timed(address, stop, policy.timeout).map_err(|e| {
+                        let msg = e.to_string();
+                        failure = Event::Download(e);
+                        msg
+                    })
+                },
+                policy.reject_duplicates,
+            )
             .map_err(|msg| (msg, failure))
         })
     }

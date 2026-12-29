@@ -1,5 +1,6 @@
 mod catalog;
 mod dialogs;
+mod intake;
 mod logs;
 mod metadata;
 use crate::logbook::{Event as Record, Journal};
@@ -7,6 +8,7 @@ mod navigation;
 mod panel;
 #[cfg(feature = "vm-renderer")]
 mod probe;
+mod settings;
 mod statistics;
 #[cfg(test)]
 mod tests;
@@ -24,6 +26,8 @@ use happrs::session::Phase;
 use happrs::{domain::Catalog, subscriptions::Request};
 pub struct Client<'a> {
     data: &'a mut Catalog,
+    pub schedule: crate::schedule::Schedule,
+    options: settings::Options,
     journal: Journal,
     errors_only: bool,
     saved: Option<String>,
@@ -42,6 +46,7 @@ pub struct Client<'a> {
     expanded: bool,
     page: usize,
     add: bool,
+    kind: intake::Kind,
     paste: bool,
     form_open: bool,
     links: Option<std::sync::mpsc::Receiver<zeroize::Zeroizing<String>>>,
@@ -62,14 +67,20 @@ pub struct Client<'a> {
 }
 
 impl eframe::App for Client<'_> {
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        // The worker and schedule must also run when hidden in the tray.
+        self.tick(ctx);
+    }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.draw(ui);
+        self.paint(ui);
     }
 }
 impl<'a> Client<'a> {
     pub fn new(data: &'a mut Catalog, demo: bool, job: &'a mut Job) -> Self {
         Self {
             expanded: data.expanded,
+            schedule: Default::default(),
+            options: Default::default(),
             journal: Journal::default(),
             errors_only: false,
             saved: None,
@@ -88,6 +99,7 @@ impl<'a> Client<'a> {
             latency: Latency::default(),
             page: 0,
             add: false,
+            kind: Default::default(),
             paste: false,
             form_open: false,
             links: None,
@@ -126,12 +138,25 @@ impl<'a> Client<'a> {
     }
 
     fn poll_link(&mut self) {
-        if self.demo || self.closing || self.add || self.dialog.is_some() || self.submitting {
+        if self.demo
+            || self.closing
+            || self.options.confirm
+            || self.add
+            || self.dialog.is_some()
+            || self.submitting
+        {
             return;
         }
         let Some(link) = self.links.as_ref().and_then(|rx| rx.try_recv().ok()) else {
             return;
         };
+        if link.eq_ignore_ascii_case("happ://show") {
+            return;
+        }
+        if link.eq_ignore_ascii_case("happ://connect") {
+            self.options.confirm = true;
+            return;
+        }
         self.page = 0;
         self.remote = true;
         self.add = true;
@@ -157,20 +182,34 @@ impl<'a> Client<'a> {
         }
     }
 
-    fn draw(&mut self, ui: &mut Ui) {
+    fn tick(&mut self, ctx: &Context) {
+        let refreshing = self.job.refreshing;
+        let previous_selection = self.data.selected;
         if let Some(message) = self.job.poll(self.data, &mut self.journal) {
+            let automatic = std::mem::take(&mut self.options.automatic);
+            if let Some(id) = refreshing {
+                self.schedule.attempted(id, crate::schedule::now());
+            }
             match message {
                 Ok(msg) => {
                     // A catalog replacement invalidates the batch and its result channel.
                     self.latency.invalidate();
+                    if self.submitting && self.add {
+                        self.schedule.track_new(self.data);
+                    }
                     if self.submitting {
                         if self.add {
                             self.query.clear();
                             self.page = 0;
                         }
-                        self.dismiss(ui.ctx());
+                        self.dismiss(ctx);
                     }
-                    self.notify(msg);
+                    if !automatic
+                        || refreshing.is_none_or(|id| self.schedule.policy(id).notify)
+                        || (previous_selection.is_some() && self.data.selected.is_none())
+                    {
+                        self.notify(msg);
+                    }
                 }
                 Err(error) if self.submitting => {
                     self.form_error = error;
@@ -208,13 +247,13 @@ impl<'a> Client<'a> {
                 self.page = 0;
             }
         }
-        let close_requested = ui.input(|i| i.viewport().close_requested());
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
         if close_requested {
             self.latency.cancel();
         }
         #[cfg(feature = "vm-renderer")]
-        if let Some(ok) = self.probe.poll(self.session_state.phase()) {
-            self.journal.push(Record::Https(ok));
+        if let Some((head, ok)) = self.probe.poll(self.session_state.phase()) {
+            self.journal.push(Record::Https { head, ok });
         }
         match self.latency.poll() {
             Some(Ok((total, failed))) => self.journal.push(Record::Tcp { total, failed }),
@@ -225,8 +264,7 @@ impl<'a> Client<'a> {
             None => {}
         }
         if self.latency.progress().is_some() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(80));
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
         if !close_requested {
             self.poll_link();
@@ -236,6 +274,9 @@ impl<'a> Client<'a> {
                 self.labels
                     .insert(n.id, flags::Label::parse(&n.name, n.region.as_deref()));
             }
+        }
+        if !close_requested && !self.closing {
+            self.automatic(ctx);
         }
         if let Some(server) = self.take_switch(close_requested) {
             self.toggle(Some(&server));
@@ -247,18 +288,27 @@ impl<'a> Client<'a> {
                 } else {
                     80
                 };
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(delay));
+            ctx.request_repaint_after(std::time::Duration::from_millis(delay));
             if close_requested {
                 self.job.cancel();
                 if let Some(sim) = &mut self.worker {
                     sim.stop(&mut self.session_state);
                 }
-                ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.closing = true;
             }
         } else if self.closing {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+    #[cfg(test)]
+    fn draw(&mut self, ui: &mut Ui) {
+        self.tick(ui.ctx());
+        self.paint(ui);
+    }
+    fn paint(&mut self, ui: &mut Ui) {
+        if !self.closing && !ui.input(|i| i.viewport().close_requested()) {
+            self.commands(ui.ctx());
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::from_gray(25)))
@@ -294,14 +344,7 @@ impl<'a> Client<'a> {
                 content.add_space(if self.page == 0 { 4. } else { 16. });
                 match self.page {
                     0 => self.catalog(&mut content),
-                    1 => {
-                        if content
-                            .checkbox(&mut self.expanded, "Раскрывать меню")
-                            .changed()
-                        {
-                            self.data.expanded = self.expanded;
-                        }
-                    }
+                    1 => self.settings(&mut content),
                     2 => self.statistics(&mut content),
                     3 => self.logs(&mut content),
                     4 => {

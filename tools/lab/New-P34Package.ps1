@@ -9,7 +9,7 @@ try {
     if ($LASTEXITCODE -or $head -notmatch '^[a-f0-9]{7,40}$') { throw 'Missing commit' }
     $dirty = git status --porcelain -- src tests Cargo.toml Cargo.lock build.rs assets
     if ($LASTEXITCODE -or $dirty) { throw 'Uncommitted Rust sources' }
-    $prefix = if ($Portable) { 'P44' } else { 'P34' }
+    $prefix = if ($Portable) { 'P50' } else { 'P34' }
     $tag = "$prefix-$head-$(Get-Date -Format yyyyMMddHHmmss)"
     $dest = (New-Item -ItemType Directory -Path "target\vm-lab\Builds\$tag").FullName
     $archive = "target\vm-lab\Xray-windows-64-v26.12.22.zip"

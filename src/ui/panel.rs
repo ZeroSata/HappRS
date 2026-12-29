@@ -8,7 +8,7 @@ pub(super) struct Server {
     pub label: flags::Label,
 }
 impl Client<'_> {
-    fn candidate(&self, id: i64) -> bool {
+    pub(super) fn candidate(&self, id: i64) -> bool {
         self.data
             .groups
             .iter()
@@ -102,7 +102,7 @@ impl Client<'_> {
         }
     }
 
-    fn displayed(&self) -> Option<Server> {
+    pub(super) fn displayed(&self) -> Option<Server> {
         let active = match self.session_state.phase() {
             Phase::Idle => None,
             Phase::Starting(a)

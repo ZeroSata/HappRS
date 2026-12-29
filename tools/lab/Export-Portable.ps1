@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][ValidatePattern('^HappRS-[0-9.]+-windows-x64-[a-f0-9]+$')][string]$Name,
-    [Parameter(Mandatory)][ValidatePattern('^P44-[a-f0-9]+-\d{14}$')][string]$Tag
+    [Parameter(Mandatory)][ValidatePattern('^P(44|50)-[a-f0-9]+-\d{14}$')][string]$Tag
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest

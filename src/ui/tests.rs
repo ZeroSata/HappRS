@@ -642,3 +642,128 @@ fn p44_clean_subscription_restart_refresh_and_active_removal() {
     frame(&mut app);
     assert!(app.active_server.is_none() && app.data.selected.is_none());
 }
+#[test]
+fn p5_link_confirmation_and_settings() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, true).unwrap();
+    data.groups[0].remote = true;
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, false, &mut job);
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.listen(rx);
+    app.page = 1;
+    let frame = |app: &mut Client| draw_frame(&ctx, app, vec2(740., 470.), 1.);
+    frame(&mut app);
+    let settings = frame(&mut app);
+    assert!(
+        settings
+            .iter()
+            .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Подписки"))
+    );
+    tx.send(zeroize::Zeroizing::new("happ://show".to_owned()))
+        .unwrap();
+    frame(&mut app);
+    assert!(!app.add && !app.options.confirm);
+    tx.send(zeroize::Zeroizing::new("happ://connect".to_owned()))
+        .unwrap();
+    frame(&mut app);
+    assert!(
+        app.options.confirm && !app.options.connect && app.session_state.phase() == Phase::Idle
+    );
+    app.options.confirm = false;
+    tx.send(zeroize::Zeroizing::new(
+        "happ://connect?server=1".to_owned(),
+    ))
+    .unwrap();
+    frame(&mut app);
+    assert!(
+        app.add
+            && !app.form_error.is_empty()
+            && !app.job.busy()
+            && app.session_state.phase() == Phase::Idle
+    );
+}
+
+#[test]
+fn p5_duplicates_cancellation_and_late_reply_preserve_winner() {
+    use happrs::{storage, subscriptions::update_checked};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let uri = format!("file:p5-{}?mode=memory&cache=shared", std::process::id());
+    let mut db = rusqlite::Connection::open(&uri).unwrap();
+    storage::load(&mut db, false).unwrap();
+    let stop = AtomicBool::new(false);
+    let identity = |bytes: &[u8], _: bool| Ok(bytes.to_vec());
+    let node = |n| format!("socks://fixture.invalid:{n}#Server {n}");
+    let add = Request::Add {
+        name: "".into(),
+        input: "https://fixture.invalid/list".into(),
+        remote: true,
+    };
+    let imported = update_checked(
+        &mut db,
+        add,
+        &stop,
+        identity,
+        |_| Ok((node(1), Default::default())),
+        true,
+    )
+    .unwrap();
+    let id = imported.groups[0].id;
+    let refresh = || Request::Refresh(id);
+    assert!(
+        update_checked(
+            &mut db,
+            refresh(),
+            &stop,
+            identity,
+            |_| Ok((format!("{}\n{}", node(2), node(2)), Default::default())),
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        update_checked(
+            &mut db,
+            refresh(),
+            &stop,
+            identity,
+            |_| {
+                stop.store(true, Ordering::Release);
+                Ok((node(3), Default::default()))
+            },
+            false
+        )
+        .is_err()
+    );
+    stop.store(false, Ordering::Release);
+    assert_eq!(
+        storage::load_with(&mut db, false, identity).unwrap().groups[0].revision,
+        0
+    );
+    let mut other = rusqlite::Connection::open(&uri).unwrap();
+    let stale = update_checked(
+        &mut db,
+        refresh(),
+        &stop,
+        identity,
+        |_| {
+            update_checked(
+                &mut other,
+                refresh(),
+                &stop,
+                identity,
+                |_| Ok((node(4), Default::default())),
+                false,
+            )?;
+            Ok((node(5), Default::default()))
+        },
+        false,
+    );
+    assert!(stale.is_err());
+    assert_eq!(
+        storage::load_with(&mut db, false, identity).unwrap().groups[0].nodes[0].name,
+        "Server 4"
+    );
+}

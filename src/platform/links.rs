@@ -89,7 +89,8 @@ async fn receive(pipe: &mut NamedPipeServer, tx: &SyncSender<Link>) -> io::Resul
     if raw.len() > LIMIT {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let accepted = tx.try_send(Zeroizing::new(raw.to_owned())).is_ok();
+    let accepted = raw.eq_ignore_ascii_case("happ://show")
+        || tx.try_send(Zeroizing::new(raw.to_owned())).is_ok();
     pipe.write_u8(accepted.into()).await?;
     // Let the client read the acknowledgement before disconnect discards it.
     let _ = pipe.read_u8().await;
@@ -104,27 +105,60 @@ fn bind(path: &str) -> io::Result<NamedPipeServer> {
         .create(path)
 }
 
-pub fn listen(ctx: eframe::egui::Context) -> io::Result<Receiver<Link>> {
-    let rt = runtime()?;
-    let mut pipe = {
-        let _guard = rt.enter();
-        bind(&name()?)?
-    };
-    let (tx, rx) = mpsc::sync_channel(1);
-    std::thread::Builder::new().spawn(move || {
-        rt.block_on(async {
-            while pipe.connect().await.is_ok() {
-                if matches!(timeout(WAIT, receive(&mut pipe, &tx)).await, Ok(Ok(()))) {
-                    use eframe::egui::ViewportCommand;
-                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(ViewportCommand::Focus);
-                    ctx.request_repaint();
+pub fn existing() -> io::Result<bool> {
+    let path = name()?;
+    runtime()?.block_on(async {
+        for _ in 0..40 {
+            match ClientOptions::new().open(&path) {
+                Ok(pipe) => {
+                    let bytes = protect(b"happ://show", true).map_err(io::Error::other)?;
+                    timeout(WAIT, send(pipe, &bytes)).await??;
+                    return Ok(true);
                 }
-                let _ = pipe.disconnect();
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(e) if e.raw_os_error() == Some(231) => sleep(Duration::from_millis(50)).await,
+                Err(e) => return Err(e),
             }
-        });
-    })?;
-    Ok(rx)
+        }
+        Err(io::ErrorKind::TimedOut.into())
+    })
+}
+
+pub struct Instance {
+    rx: Receiver<Link>,
+    context: Arc<OnceLock<eframe::egui::Context>>,
+}
+use std::sync::{Arc, OnceLock};
+impl Instance {
+    pub fn attach(self, ctx: eframe::egui::Context) -> Receiver<Link> {
+        let _ = self.context.set(ctx);
+        self.rx
+    }
+    pub fn claim() -> io::Result<Self> {
+        // Bind before opening the catalog. A second process can forward commands
+        // even while the first is still initializing the graphics backend.
+        let context = Arc::new(OnceLock::new());
+        let gui = context.clone();
+        let rt = runtime()?;
+        let mut pipe = {
+            let _guard = rt.enter();
+            bind(&name()?)?
+        };
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new().spawn(move || {
+            rt.block_on(async {
+                while pipe.connect().await.is_ok() {
+                    if matches!(timeout(WAIT, receive(&mut pipe, &tx)).await, Ok(Ok(())))
+                        && let Some(ctx) = gui.get()
+                    {
+                        super::desktop::show(ctx);
+                    }
+                    let _ = pipe.disconnect();
+                }
+            });
+        })?;
+        Ok(Self { rx, context })
+    }
 }
 
 #[test]

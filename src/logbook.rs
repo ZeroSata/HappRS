@@ -28,7 +28,10 @@ pub enum Event {
     },
     TcpError,
     #[cfg(feature = "vm-renderer")]
-    Https(bool),
+    Https {
+        head: bool,
+        ok: bool,
+    },
 }
 impl Event {
     pub fn describe(&self) -> (&'static str, bool, String) {
@@ -110,8 +113,8 @@ impl Event {
                 "Не удалось выполнить проверку. Выберите сервер и повторите.".into(),
             ),
             #[cfg(feature = "vm-renderer")]
-            Https(ok) => (
-                "HTTPS",
+            Https { head, ok } => (
+                if *head { "HTTPS HEAD" } else { "HTTPS GET" },
                 !*ok,
                 if *ok {
                     "Прокси вернул HTTP 200, ответ проверен"

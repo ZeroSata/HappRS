@@ -1,4 +1,6 @@
 #[cfg(windows)]
+pub mod desktop;
+#[cfg(windows)]
 pub mod links;
 #[cfg(windows)]
 pub mod proxy;

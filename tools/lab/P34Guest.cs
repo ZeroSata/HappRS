@@ -97,9 +97,9 @@ class P34Guest {
 #if PORTABLE
         string build = Convert.ToString(Registry.GetValue(
             @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion","CurrentBuildNumber","?"));
-        System.Windows.Forms.MessageBox.Show(
-            "Windows build " + build + "\nSHA256, guest proxy, recovery, diagnostics and HTTPS passed.\nOpening portable HappRS.",
-            "HappRS @TAG@");
+        bool activation = System.Windows.Forms.MessageBox.Show(
+            "Windows build " + build + "\nSHA256, proxy recovery, diagnostics and HTTPS passed.\nTest second launch and connection prompt?\nNo opens the portable client normally.",
+            "HappRS @TAG@", System.Windows.Forms.MessageBoxButtons.YesNo) == System.Windows.Forms.DialogResult.Yes;
         var start = new ProcessStartInfo(app);
 #else
         var start = new ProcessStartInfo(app, "--wgpu --xray --listen-links");
@@ -110,6 +110,19 @@ class P34Guest {
         start.CreateNoWindow = true;
 #if PORTABLE
         using (var client = Process.Start(start)) {
+            if (activation && client.WaitForInputIdle(15000)) {
+                foreach (string args in new [] { "", "--open-url happ://connect" }) {
+                    var second = new ProcessStartInfo(app, args);
+                    second.WorkingDirectory = Root;
+                    second.UseShellExecute = false;
+                    using (var forwarded = Process.Start(second)) {
+                        if (!forwarded.WaitForExit(10000) || forwarded.ExitCode != 0) {
+                            System.Windows.Forms.MessageBox.Show("Activation check failed.", "HappRS @TAG@");
+                            break;
+                        }
+                    }
+                }
+            }
             client.WaitForExit();
             if (client.ExitCode != 0) return 6;
         }

@@ -139,3 +139,38 @@ pub fn owns<const N: usize>(pid: u32, ports: [u16; N]) -> Result<bool, Error> {
     }
     Err(Error::Protocol)
 }
+pub fn online() -> bool {
+    let mut flags = INTERNET_CONNECTION::default();
+    // SAFETY: the API writes one flags value and does not retain the pointer.
+    unsafe { InternetGetConnectedState(&mut flags, None).is_ok() }
+}
+
+pub fn echo(ip: std::net::Ipv4Addr) -> Option<u32> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        ICMP_ECHO_REPLY, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho,
+    };
+    let bytes = [0u8; 16];
+    let mut reply = [0u64; 32];
+    let addr = u32::from_ne_bytes(ip.octets());
+    // SAFETY: synchronous call, aligned reply space for header, data and ICMP error;
+    // no pointer fields from the response are dereferenced. Close the handle once.
+    unsafe {
+        let handle = IcmpCreateFile().ok()?;
+        let n = IcmpSendEcho(
+            handle,
+            addr,
+            bytes.as_ptr().cast(),
+            bytes.len() as u16,
+            None,
+            reply.as_mut_ptr().cast(),
+            size_of::<[u64; 32]>() as u32,
+            2500,
+        );
+        let _ = IcmpCloseHandle(handle);
+        if n == 0 {
+            return None;
+        }
+        let result = &*reply.as_ptr().cast::<ICMP_ECHO_REPLY>();
+        (result.Status == 0 && result.Address == addr).then_some(result.RoundTripTime)
+    }
+}

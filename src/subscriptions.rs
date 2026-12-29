@@ -9,7 +9,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 mod download;
-pub use download::{DownloadError, fetch};
+pub use download::{DownloadError, fetch, fetch_timed};
 
 /// Keep the URL byte-for-byte, including encoded path separators and signed queries.
 pub fn subscription_host(address: &str) -> Option<String> {
@@ -84,6 +84,16 @@ pub fn update(
     cancel: &AtomicBool,
     protect: impl Fn(&[u8], bool) -> Result<Vec<u8>>,
     get: impl FnOnce(&str) -> Result<(String, Metadata)>,
+) -> Result<Catalog> {
+    update_checked(db, request, cancel, protect, get, false)
+}
+pub fn update_checked(
+    db: &mut Connection,
+    request: Request,
+    cancel: &AtomicBool,
+    protect: impl Fn(&[u8], bool) -> Result<Vec<u8>>,
+    get: impl FnOnce(&str) -> Result<(String, Metadata)>,
+    reject_duplicates: bool,
 ) -> Result<Catalog> {
     if cancel.load(Ordering::Acquire) {
         return Err(DownloadError::Cancelled.to_string());
@@ -162,6 +172,9 @@ pub fn update(
         metadata: info,
         counts,
     } = import::parse(&body, headers).map_err(|e| e.to_string())?;
+    if reject_duplicates && counts.duplicates > 0 {
+        return Err("Обновление отклонено из-за повторов. Проверьте настройки подписки.".into());
+    }
     // A truncated update must not silently delete known servers.
     if counts.damaged > 0
         && entries
