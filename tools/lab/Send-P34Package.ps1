@@ -1,7 +1,8 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^P34-[a-f0-9]{7,40}-\d{14}$')][string]$Tag
+    [Parameter(Mandatory)][ValidatePattern('^P34-[a-f0-9]{7,40}-\d{14}$')][string]$Tag,
+    [switch]$NoConnect
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -32,7 +33,7 @@ try {
         Start-Sleep -Seconds 2
     }
     if ($vm.State -ne 'Running') { throw 'VM is not running' }
-    if (!(Get-Process vmconnect -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like 'HappRS-P3*')) {
+    if (!$NoConnect -and !(Get-Process vmconnect -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -like 'HappRS-P3*')) {
         Start-Process -FilePath "$env:SystemRoot\System32\vmconnect.exe" -ArgumentList 'localhost','HappRS-P3' -WindowStyle Normal
     }
     $service = Get-VMIntegrationService -VM $vm | Where-Object Id -like '*6C09BB55-D683-4DA0-8931-C9BF705F6480*'

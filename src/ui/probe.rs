@@ -11,10 +11,10 @@ pub(super) struct Probe {
 }
 
 impl Probe {
-    pub fn show(&mut self, ui: &mut Ui, rect: Rect, phase: Phase) -> bool {
+    pub fn poll(&mut self, phase: Phase) -> Option<bool> {
         let Phase::Connected(attempt, _) = phase else {
             *self = Self::default();
-            return false;
+            return None;
         };
         if self.attempt != Some(attempt) {
             *self = Self {
@@ -22,19 +22,25 @@ impl Probe {
                 ..Default::default()
             };
         }
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => {
-                    ui.ctx().request_repaint_after(Duration::from_millis(100));
-                    ui.put(
-                        rect,
-                        Button::new("Проверка HTTPS…").sense(eframe::egui::Sense::hover()),
-                    );
-                    return true;
-                }
-                result => self.result = Some(result.unwrap_or(false)),
-            }
-            self.pending = None;
+        let ok = match self.pending.as_ref()?.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            result => result.unwrap_or(false),
+        };
+        self.pending = None;
+        self.result = Some(ok);
+        Some(ok)
+    }
+    pub fn show(&mut self, ui: &mut Ui, rect: Rect) -> bool {
+        let Some(attempt) = self.attempt else {
+            return false;
+        };
+        if self.pending.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            ui.put(
+                rect,
+                Button::new("Проверка HTTPS…").sense(eframe::egui::Sense::hover()),
+            );
+            return true;
         }
         let label = match self.result {
             None => "Проверить HTTPS",

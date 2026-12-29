@@ -335,7 +335,7 @@ fn click_switches_only_after_the_previous_session_ends() {
 
 #[test]
 fn failed_draft_can_be_corrected_in_small_window() {
-    let mut job = Job::failed_import();
+    let mut job = Job::failed_import("Ошибка строки 2");
     let mut data = Catalog::default();
     let mut app = Client::new(&mut data, false, &mut job);
     app.add = true;
@@ -474,4 +474,74 @@ fn subscription_fields_and_catalog_only_mode() {
         }
     }
     assert!(client.worker.is_none());
+}
+
+#[test]
+fn p43_diagnostics_keep_secrets_out_of_view_and_file() {
+    const SECRET: &str = "https://fake.invalid/SECRET_TOKEN password=SECRET_PW hwid=SECRET_DEVICE vless://SECRET_KEY";
+    let mut job = Job::failed_import(SECRET);
+    let mut data = Catalog::default();
+    let mut app = Client::new(&mut data, false, &mut job);
+    app.input = SECRET.into();
+    app.name = SECRET.into();
+    app.page = 3;
+    let ctx = Context::default();
+    theme::install(&ctx);
+    assert_eq!(
+        app.job.poll(app.data, &mut app.journal),
+        Some(Err(SECRET.into()))
+    );
+    app.errors_only = true;
+    for scale in [1., 1.25, 1.5, 2.] {
+        let shapes = draw_frame(&ctx, &mut app, vec2(740., 470.), scale);
+        let visible = shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect::<String>();
+        assert!(visible.contains("Импорт") && visible.contains("Сохранить отчёт"));
+        assert!(!visible.contains("SECRET") && !visible.contains("fake.invalid"));
+    }
+    let dir = std::env::temp_dir().join(format!("happrs-p43-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join(app.journal.save(&dir, true).unwrap());
+    let report = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    assert_eq!(report.lines().count(), 2);
+    assert!(report.contains("Импорт") && !report.contains("запущен"));
+    assert!(!report.contains("SECRET") && !report.contains("fake.invalid"));
+}
+#[test]
+fn p43_error_categories_and_actions() {
+    use happrs::{engine::EngineError as E, subscriptions::DownloadError as D};
+    let mut journal = Journal::default();
+    for (event, kind, action) in [
+        (Record::Download(D::Dns), "Сеть", "Проверьте"),
+        (Record::Download(D::ForbiddenHtml), "Загрузка", "403"),
+        (Record::Engine(E::Occupied), "Порты", "Освободите"),
+        (Record::Engine(E::Spawn), "Ядро", "Проверьте"),
+        (Record::Engine(E::Journal), "Восстановление", "Повторите"),
+        (Record::Recovery, "Восстановление", "Нажмите"),
+        (
+            Record::Tcp {
+                failed: 1,
+                total: 2,
+            },
+            "TCP",
+            "1 из 2",
+        ),
+    ] {
+        journal.push(event);
+        let (_, category, error, msg) = journal.rows(true).next().unwrap();
+        assert_eq!(category, kind);
+        assert!(error && msg.contains(action));
+    }
+    for _ in 0..201 {
+        journal.push(Record::Idle);
+    }
+    assert_eq!(journal.rows(false).count(), 200);
+    assert_eq!(journal.rows(true).count(), 0);
 }

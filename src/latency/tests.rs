@@ -153,7 +153,9 @@ fn rank_changes_only_after_completion_and_stale_results_are_discarded() {
     assert_eq!(state.rank(1), 200);
     finish.send(()).unwrap();
     while state.progress().is_some() {
-        assert_eq!(state.poll(), None);
+        if let Some(result) = state.poll() {
+            assert_eq!(result, Ok((1, 0)));
+        }
         std::thread::yield_now();
     }
     assert_eq!(state.rank(1), 10);

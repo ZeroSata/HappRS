@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$Graphical)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location "$PSScriptRoot\..\.."
@@ -36,7 +36,9 @@ try {
     $version = (Select-String '^version = "([0-9.]+)"' Cargo.toml).Matches[0].Groups[1].Value
     $source.Replace('@APP@',$appHash).Replace('@TEST@',$testHash).Replace('@TAG@',$tag).Replace('@CORE@',$core).Replace('@VERSION@',$version) |
         Set-Content -Encoding UTF8 "$dest\guest.cs"
-    & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"
+    $launcherOptions = @()
+    if ($Graphical) { $launcherOptions = @('/target:winexe','/define:GUI') }
+    & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 @launcherOptions "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"
     if ($LASTEXITCODE) { throw 'Guest launcher build failed' }
     $links = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Links.cs"
     $links.Replace('@APP@',$appHash).Replace('@TAG@',$tag) | Set-Content -Encoding UTF8 "$dest\links.cs"

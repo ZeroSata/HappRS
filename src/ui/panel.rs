@@ -32,6 +32,9 @@ impl Client<'_> {
             Phase::Connected(a, _) | Phase::Starting(a) | Phase::ApplyingProxy(a)
                 if a.server != id =>
             {
+                if self.real {
+                    self.journal.push(Record::Switch);
+                }
                 self.pending_switch = Some(id);
                 sim.stop(&mut self.session_state);
             }
@@ -70,13 +73,17 @@ impl Client<'_> {
         let Some(server) = selected else { return };
         #[cfg(windows)]
         if self.real {
+            self.journal.push(Record::Launch);
             match sim.start(
                 &mut self.session_state,
                 server.id,
                 crate::xray::Xray::default(),
             ) {
                 Ok(()) => self.active_server = Some(server.clone()),
-                Err(error) => self.notify(error.to_string()),
+                Err(error) => {
+                    self.journal.push(Record::Engine(error));
+                    self.notify(error.to_string())
+                }
             }
             return;
         }
@@ -88,7 +95,10 @@ impl Client<'_> {
             ProcessEngine::simulation(path, Scenario::Normal, std::time::Duration::from_secs(5));
         match sim.start(&mut self.session_state, server.id, core) {
             Ok(()) => self.active_server = Some(server.clone()),
-            Err(error) => self.notify(error.to_string()),
+            Err(error) => {
+                self.journal.push(Record::Engine(error));
+                self.notify(error.to_string())
+            }
         }
     }
 
@@ -330,7 +340,7 @@ impl Client<'_> {
         }
         let ping = Rect::from_center_size(bottom - vec2(0., 33.), vec2(192., 32.));
         #[cfg(feature = "vm-renderer")]
-        if self.real && self.probe.show(ui, ping, self.session_state.phase()) {
+        if self.real && self.probe.show(ui, ping) {
             return;
         }
         let busy = self.latency.progress().is_some();

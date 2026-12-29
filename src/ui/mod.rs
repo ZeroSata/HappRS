@@ -1,6 +1,8 @@
 mod catalog;
 mod dialogs;
+mod logs;
 mod metadata;
+use crate::logbook::{Event as Record, Journal};
 mod navigation;
 mod panel;
 #[cfg(feature = "vm-renderer")]
@@ -22,6 +24,9 @@ use happrs::session::Phase;
 use happrs::{domain::Catalog, subscriptions::Request};
 pub struct Client<'a> {
     data: &'a mut Catalog,
+    journal: Journal,
+    errors_only: bool,
+    saved: Option<String>,
     demo: bool,
     query: String,
     latency: Latency,
@@ -65,6 +70,9 @@ impl<'a> Client<'a> {
     pub fn new(data: &'a mut Catalog, demo: bool, job: &'a mut Job) -> Self {
         Self {
             expanded: data.expanded,
+            journal: Journal::default(),
+            errors_only: false,
+            saved: None,
             session_state: Default::default(),
             session_clock: Default::default(),
             worker: None,
@@ -133,7 +141,10 @@ impl<'a> Client<'a> {
         self.form_error.clear();
         match happrs::subscriptions::browser_subscription(&link) {
             Ok(mut address) => self.input = std::mem::take(&mut *address),
-            Err(message) => self.form_error = message.to_owned(),
+            Err(message) => {
+                self.journal.push(Record::Import);
+                self.form_error = message.to_owned()
+            }
         }
     }
 
@@ -141,12 +152,13 @@ impl<'a> Client<'a> {
         if !self.demo
             && let Err(message) = self.latency.start(self.data, scope)
         {
+            self.journal.push(Record::TcpError);
             self.notify(message.into());
         }
     }
 
     fn draw(&mut self, ui: &mut Ui) {
-        if let Some(message) = self.job.poll(self.data) {
+        if let Some(message) = self.job.poll(self.data, &mut self.journal) {
             match message {
                 Ok(msg) => {
                     // A catalog replacement invalidates the batch and its result channel.
@@ -170,13 +182,23 @@ impl<'a> Client<'a> {
             self.labels.clear();
         }
         if let Some(sim) = &mut self.worker {
+            let before = self.session_state.phase();
             let previous = sim.error();
             sim.poll(&mut self.session_state);
             self.session_clock.sync(self.session_state.phase());
             if let Some(err) = sim.error()
                 && previous != Some(err)
             {
+                self.journal.push(Record::Engine(err));
                 self.notify(err.to_string());
+            }
+            if self.real && before != self.session_state.phase() {
+                match self.session_state.phase() {
+                    Phase::Connected(..) => self.journal.push(Record::Connected),
+                    Phase::Idle => self.journal.push(Record::Idle),
+                    Phase::NeedsRecovery(_) => self.journal.push(Record::Recovery),
+                    _ => {}
+                }
             }
             if matches!(self.session_state.phase(), Phase::Idle) {
                 self.active_server = None;
@@ -190,8 +212,17 @@ impl<'a> Client<'a> {
         if close_requested {
             self.latency.cancel();
         }
-        if let Some(message) = self.latency.poll() {
-            self.notify(message.into());
+        #[cfg(feature = "vm-renderer")]
+        if let Some(ok) = self.probe.poll(self.session_state.phase()) {
+            self.journal.push(Record::Https(ok));
+        }
+        match self.latency.poll() {
+            Some(Ok((total, failed))) => self.journal.push(Record::Tcp { total, failed }),
+            Some(Err(message)) => {
+                self.journal.push(Record::TcpError);
+                self.notify(message.into());
+            }
+            None => {}
         }
         if self.latency.progress().is_some() {
             ui.ctx()
@@ -272,13 +303,14 @@ impl<'a> Client<'a> {
                         }
                     }
                     2 => self.statistics(&mut content),
-                    3 => {
-                        content.label("Журнал приложения");
-                        content.monospace(happrs::diagnostics::START);
-                    }
+                    3 => self.logs(&mut content),
                     4 => {
                         content.label(concat!("HappRS ", env!("CARGO_PKG_VERSION")));
-                        content.label("Локальный каталог • сетевое ядро не подключено");
+                        content.label(if self.real {
+                            "Локальный каталог • Xray"
+                        } else {
+                            "Локальный каталог"
+                        });
                     }
                     _ => {
                         self.page = 0;

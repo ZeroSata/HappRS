@@ -1,4 +1,8 @@
-use crate::platform;
+use crate::{
+    logbook::{Event, Journal},
+    platform,
+};
+type Outcome = Result<Catalog, (String, Event)>;
 use happrs::{
     domain::Catalog,
     subscriptions::{self, Request},
@@ -14,7 +18,7 @@ use std::{
 pub struct Job {
     pub refreshing: Option<i64>,
     pub failed: Option<(i64, String)>,
-    worker: Option<JoinHandle<Result<Catalog, String>>>,
+    worker: Option<JoinHandle<Outcome>>,
     cancel: Arc<AtomicBool>,
 }
 impl Job {
@@ -24,9 +28,15 @@ impl Job {
             _ => None,
         };
         self.spawn(false, source, move |db, stop| {
+            let mut failure = Event::Import;
             subscriptions::update(db, req, stop, platform::protect, |address| {
-                subscriptions::fetch(address, stop).map_err(|e| e.to_string())
+                subscriptions::fetch(address, stop).map_err(|e| {
+                    let msg = e.to_string();
+                    failure = Event::Download(e);
+                    msg
+                })
             })
+            .map_err(|msg| (msg, failure))
         })
     }
     pub fn edit(
@@ -37,15 +47,14 @@ impl Job {
     ) -> Result<(), String> {
         self.spawn(demo, None, move |db, _| {
             happrs::edit::apply(db, demo, t, c, platform::protect)
+                .map_err(|msg| (msg, Event::Storage))
         })
     }
     fn spawn(
         &mut self,
         demo: bool,
         source: Option<i64>,
-        work: impl FnOnce(&mut rusqlite::Connection, &AtomicBool) -> Result<Catalog, String>
-        + Send
-        + 'static,
+        work: impl FnOnce(&mut rusqlite::Connection, &AtomicBool) -> Outcome + Send + 'static,
     ) -> Result<(), String> {
         if self.busy() {
             return Err("Дождитесь обновления".into());
@@ -57,9 +66,10 @@ impl Job {
         self.worker = Some(
             std::thread::Builder::new()
                 .spawn(move || {
-                    let path = platform::database(demo).map_err(|e| e.to_string())?;
-                    let mut db =
-                        rusqlite::Connection::open(path).map_err(|_| "Ошибка базы каталога")?;
+                    let path =
+                        platform::database(demo).map_err(|e| (e.to_string(), Event::Storage))?;
+                    let mut db = rusqlite::Connection::open(path)
+                        .map_err(|_| ("Ошибка базы каталога".into(), Event::Storage))?;
                     work(&mut db, &stop)
                 })
                 .map_err(|_| "Не удалось запустить обновление")?,
@@ -72,7 +82,11 @@ impl Job {
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Release);
     }
-    pub fn poll(&mut self, data: &mut Catalog) -> Option<Result<String, String>> {
+    pub fn poll(
+        &mut self,
+        data: &mut Catalog,
+        journal: &mut Journal,
+    ) -> Option<Result<String, String>> {
         if !self.worker.as_ref()?.is_finished() {
             return None;
         }
@@ -80,16 +94,18 @@ impl Job {
             .worker
             .take()?
             .join()
-            .unwrap_or_else(|_| Err("Ошибка обновления".into()));
+            .unwrap_or_else(|_| Err(("Ошибка обновления".into(), Event::Storage)));
         let source = self.refreshing.take();
         match result {
-            Err(e) => {
+            Err((e, event)) => {
+                journal.push(event);
                 if let Some(id) = source {
                     self.failed = Some((id, e.clone()));
                 }
                 Some(Err(e))
             }
             Ok(mut new) => {
+                journal.push(Event::Catalog);
                 for g in &mut new.groups {
                     if let Some(old) = data.groups.iter().find(|old| old.id == g.id) {
                         g.pinned = old.pinned;
@@ -127,8 +143,8 @@ impl Drop for Job {
 
 #[cfg(test)]
 impl Job {
-    pub fn failed_import() -> Self {
-        let worker = std::thread::spawn(|| Err("Ошибка строки 2".into()));
+    pub fn failed_import(message: &'static str) -> Self {
+        let worker = std::thread::spawn(move || Err((message.into(), Event::Import)));
         while !worker.is_finished() {
             std::thread::yield_now();
         }

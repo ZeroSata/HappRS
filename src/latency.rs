@@ -255,7 +255,7 @@ impl Latency {
             _ => u64::MAX,
         }
     }
-    pub fn poll(&mut self) -> Option<&'static str> {
+    pub fn poll(&mut self) -> Option<Result<(usize, usize), &'static str>> {
         let batch = self.batch.as_mut()?;
         let done = batch.worker.is_finished();
         batch.fresh.extend(batch.rx.try_iter());
@@ -264,10 +264,15 @@ impl Latency {
         }
         let batch = self.batch.take()?;
         if !matches!(batch.worker.join(), Ok(Ok(()))) || batch.fresh.len() != batch.total {
-            return Some("Ошибка проверки TCP. Повторите попытку.");
+            return Some(Err("Ошибка проверки TCP. Повторите попытку."));
         }
+        let failed = batch
+            .fresh
+            .values()
+            .filter(|v| !matches!(v, Reading::Ms(_)))
+            .count();
         self.results.extend(batch.fresh);
-        None
+        Some(Ok((batch.total, failed)))
     }
 }
 

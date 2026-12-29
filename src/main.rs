@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 mod jobs;
 mod latency;
+mod logbook;
 mod platform;
 mod ui;
 #[cfg(windows)]

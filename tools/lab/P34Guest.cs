@@ -57,6 +57,9 @@ class P34Guest {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         var check = new ProcessStartInfo(tests, "--ignored --exact xray::lab::p34_guest");
         check.UseShellExecute = false;
+#if GUI
+        check.CreateNoWindow = true;
+#endif
         check.WorkingDirectory = Root;
         check.EnvironmentVariables["HAPPRS_GUEST_CHECK"] = "HappRS-P3";
         using (var test = Process.Start(check)) {
@@ -66,7 +69,15 @@ class P34Guest {
                 return 2;
             }
         }
-        Console.WriteLine("Core + guest proxy + recovery OK");
+        check.Arguments = "p43_ --test-threads=1";
+        using (var test = Process.Start(check)) {
+            test.WaitForExit();
+            if (test.ExitCode != 0) {
+                Console.WriteLine("Diagnostics checks failed.");
+                return 5;
+            }
+        }
+        Console.WriteLine("Core + guest proxy + recovery + diagnostics OK");
         const string ms = "https://www.microsoft.com/";
         const string example = "https://example.com/";
         const string body = "Example Domain";
@@ -78,6 +89,10 @@ class P34Guest {
         var start = new ProcessStartInfo(app, "--wgpu --xray --listen-links");
         start.UseShellExecute = false;
         start.WorkingDirectory = Root;
+#if GUI
+        start.CreateNoWindow = true;
+        using (Process.Start(start)) { return 0; }
+#else
         using (var client = Process.Start(start)) {
             Console.WriteLine("Import only inside HappRS. Select VLESS TCP REALITY and click power.");
             Console.WriteLine("Press Enter here to check after connecting or switching. Close HappRS to finish.");
@@ -95,10 +110,21 @@ class P34Guest {
             Console.WriteLine("HappRS exit {0}", client.ExitCode);
         }
         return 0;
+#endif
     }
     static int Main() {
+#if GUI
+        int code;
+        try { code = Run(); }
+        catch (Exception) { code = 4; }
+        if (code != 0) System.Windows.Forms.MessageBox.Show(
+            "Lab check failed (" + code + "). 1 VM, 2 proxy recovery, 3 HTTPS, 4 package, 5 diagnostics.",
+            "HappRS @TAG@");
+        return code;
+#else
         try { return Run(); }
         catch (Exception e) { Console.WriteLine("Lab error: " + e.GetType().Name); return 4; }
         finally { Console.WriteLine("Press Enter to close."); Console.ReadLine(); }
+#endif
     }
 }
