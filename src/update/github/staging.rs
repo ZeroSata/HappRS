@@ -1,7 +1,6 @@
 use super::{
     Api, Duration, Error, Failure, JSON, Offer, Ordering, Path, PathBuf, Progress, SIGNATURE,
 };
-use crate::update::{MAX_JSON, read_limited};
 use std::{
     fs::{self, File},
     io::Write,
@@ -32,17 +31,6 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
         .map_err(|_| Failure::Storage)
 }
 
-fn verify(offer: &Offer, dir: &Path) -> Result<(), Failure> {
-    // Match the exact authenticated bytes from the check, including on cache hits.
-    if read_limited(&dir.join(JSON), MAX_JSON)? != offer.bytes
-        || read_limited(&dir.join(SIGNATURE), 64)? != offer.signature
-    {
-        return Err(Failure::Verification(Error::Signature));
-    }
-    offer.release.open_package(dir)?;
-    Ok(())
-}
-
 pub(super) async fn download(
     offer: &Offer,
     root: &Path,
@@ -54,7 +42,7 @@ pub(super) async fn download(
         offer.release.release_id()
     ));
     if dest.try_exists().map_err(|_| Failure::Storage)? {
-        verify(offer, &dest)?;
+        offer.open_download(&dest)?;
         progress.check()?;
         return Ok(dest);
     }
@@ -93,7 +81,7 @@ pub(super) async fn download(
     drop(file);
     save(&tmp.path.join(JSON), &offer.bytes)?;
     save(&tmp.path.join(SIGNATURE), &offer.signature)?;
-    verify(offer, &tmp.path)?;
+    offer.open_download(&tmp.path)?;
     progress.check()?;
     fs::rename(&tmp.path, &dest).map_err(|_| Failure::Storage)?;
     tmp.published = true;

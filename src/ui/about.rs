@@ -113,7 +113,15 @@ impl Client<'_> {
                         });
                 }
                 ui.add_space(5.);
-                self.updates.show(ui);
+                let blocker = self.install_blocker();
+                if let Some(request) = self.updates.show(ui, blocker)
+                    && let Some(slot) = &mut self.install
+                {
+                    **slot = Some(request);
+                    self.closing = true;
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    ui.disable();
+                }
                 ui.add_space(6.);
                 ui.label(RichText::new("Лицензии").font(semibold(18.)));
                 ui.add_space(5.);

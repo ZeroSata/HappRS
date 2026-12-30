@@ -3,6 +3,7 @@
     all(windows, feature = "portable", not(test)),
     windows_subsystem = "windows"
 )]
+mod install;
 mod jobs;
 mod latency;
 mod logbook;
@@ -84,6 +85,7 @@ fn launch() -> Result<(), Failure> {
             Err(_) => return Err(Failure::Recovery),
         }
     }
+    let guard = if !demo { Some(install::guard()?) } else { None };
     let mut db =
         rusqlite::Connection::open(platform::database(demo)?).map_err(|_| Failure::Storage)?;
     let mut catalog =
@@ -96,12 +98,17 @@ fn launch() -> Result<(), Failure> {
     let mut job = jobs::Job::default();
     let worker = &mut job;
     let state = &mut catalog;
+    let mut request = None;
+    let pending = &mut request;
     eframe::run_native(
         concat!("HappRS ", env!("CARGO_PKG_VERSION")),
         options,
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
             let mut app = ui::Client::new(state, demo, worker);
+            if portable {
+                app.install = Some(pending);
+            }
             #[cfg(windows)]
             if let Some(instance) = instance {
                 app.listen(instance.attach(cc.egui_ctx.clone()));
@@ -120,7 +127,13 @@ fn launch() -> Result<(), Failure> {
     )
     .map_err(|_| Failure::Window)?;
     drop(job);
-    storage::save(&mut db, &catalog).map_err(|_| Failure::Storage)
+    storage::save(&mut db, &catalog).map_err(|_| Failure::Storage)?;
+    if let Some(request) = request {
+        request.apply(&db, guard.ok_or(Failure::Update)?)?;
+        #[cfg(all(windows, feature = "portable"))]
+        platform::updated();
+    }
+    Ok(())
 }
 fn main() -> ExitCode {
     // Offline preflight only. No UI, catalog access, extraction or Xray launch.
@@ -164,5 +177,6 @@ fn main() -> ExitCode {
         Err(Failure::Recovery) => ExitCode::from(6),
         Err(Failure::Mode) => ExitCode::from(5),
         Err(Failure::Link) => ExitCode::from(7),
+        Err(Failure::Update | Failure::Restore) => ExitCode::from(9),
     }
 }

@@ -1,10 +1,10 @@
 use super::*;
+use crate::install::Request;
 use happrs::update::{
     Error,
     github::{Failure, Offer, Progress, Source},
 };
 use std::{
-    path::PathBuf,
     sync::Arc,
     thread::{Builder, JoinHandle},
     time::Duration,
@@ -14,7 +14,7 @@ enum Outcome {
     Idle,
     Current,
     Available(Box<Offer>),
-    Saved(PathBuf),
+    Saved(Request),
     Failed(Failure),
 }
 
@@ -28,6 +28,7 @@ pub(in crate::ui) struct Updates {
     source: Result<Source, Failure>,
     result: Outcome,
     task: Option<Task>,
+    confirming: bool,
 }
 
 impl Default for Updates {
@@ -36,6 +37,7 @@ impl Default for Updates {
             source: Source::configured(),
             result: Outcome::Idle,
             task: None,
+            confirming: false,
         }
     }
 }
@@ -81,7 +83,8 @@ impl Updates {
                 let root = crate::platform::data_dir()
                     .map_err(|_| Failure::Storage)?
                     .join("Updates");
-                offer.download(&root, &job).map(Outcome::Saved)
+                let dir = offer.download(&root, &job)?;
+                Ok(Outcome::Saved(Request { offer, dir }))
             } else {
                 Ok(match source.check(&job)? {
                     Some(offer) => Outcome::Available(Box::new(offer)),
@@ -101,7 +104,12 @@ impl Updates {
         }
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui) {
+    pub(in crate::ui) fn cancel_confirmation(&mut self) {
+        self.confirming = false;
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, blocker: Option<&str>) -> Option<Request> {
+        let mut install = false;
         ui.horizontal_wrapped(|ui| {
             if let Some(task) = &self.task {
                 if ui.button("Отмена").clicked() {
@@ -142,6 +150,7 @@ impl Updates {
                 Ok(source) => source,
             };
             if clicked {
+                self.confirming = false;
                 self.start(source.clone());
                 ui.ctx().request_repaint();
                 return;
@@ -159,7 +168,7 @@ impl Updates {
                         self.result = Outcome::Idle;
                     }
                 }
-                Outcome::Saved(dir) => {
+                Outcome::Saved(Request { dir, offer }) => {
                     ui.label(
                         RichText::new("Пакет проверен и сохранён.").color(Color32::LIGHT_GREEN),
                     );
@@ -168,6 +177,20 @@ impl Updates {
                             r"%LOCALAPPDATA%\HappRS\Updates\{}",
                             folder.to_string_lossy()
                         ));
+                    }
+                    if offer.database_schema() != happrs::storage::SCHEMA {
+                        ui.label("Для установки нужна поддержка миграции каталога.");
+                    } else if let Some(reason) = blocker {
+                        self.confirming = false;
+                        ui.label(reason);
+                    } else if self.confirming {
+                        ui.label("HappRS закроется, сохранит каталог и создаст резервную копию. После установки откройте happrs.exe снова.");
+                        install = ui.button(format!("Закрыть и установить {}", offer.version())).clicked();
+                        if ui.button("Отмена").clicked() {
+                            self.confirming = false;
+                        }
+                    } else if ui.button(format!("Установить {}", offer.version())).clicked() {
+                        self.confirming = true;
                     }
                 }
                 Outcome::Failed(e) => {
@@ -180,6 +203,12 @@ impl Updates {
                 }
             }
         });
+        if install
+            && let Outcome::Saved(request) = std::mem::replace(&mut self.result, Outcome::Idle)
+        {
+            return Some(request);
+        }
+        None
     }
 }
 

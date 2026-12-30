@@ -51,6 +51,13 @@ impl Panel {
 }
 
 impl Client<'_> {
+    pub(super) fn install_blocker(&self) -> Option<&'static str> {
+        if self.install.is_none() {
+            return Some("Для установки откройте переносимую сборку без аргументов.");
+        }
+        self.unavailable(SETTINGS)
+    }
+
     fn unavailable(&self, action: Action) -> Option<&'static str> {
         if self.demo
             || self.closing

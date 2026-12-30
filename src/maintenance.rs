@@ -107,7 +107,7 @@ impl Request {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::schedule::Schedule;
     use happrs::{
@@ -123,7 +123,7 @@ mod tests {
         seed(Connection::open_in_memory().unwrap(), protect)
     }
 
-    fn seed(
+    pub(crate) fn seed(
         mut db: Connection,
         protect: fn(&[u8], bool) -> Result<Vec<u8>, String>,
     ) -> (Connection, Catalog) {
@@ -235,7 +235,7 @@ mod tests {
         fs::remove_dir(root).unwrap();
     }
 
-    fn protected(db: &Connection) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    pub(crate) fn protected(db: &Connection) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         db.query_row(
             "SELECT s.provider,k.payload,r.payload FROM sources s
              JOIN secrets k ON s.id=k.source JOIN route_sets r ON s.id=r.source",

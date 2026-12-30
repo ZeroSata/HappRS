@@ -13,16 +13,32 @@ pub mod wininet;
 use happrs::diagnostics::Failure;
 use std::path::PathBuf;
 #[cfg(all(windows, feature = "portable"))]
-#[allow(unsafe_code)]
 pub fn startup_error(error: Failure) {
+    notice(error.to_string(), true);
+}
+#[cfg(all(windows, feature = "portable"))]
+pub fn updated() {
+    notice(
+        "Обновление установлено. Закройте это сообщение и откройте happrs.exe снова.".into(),
+        false,
+    );
+}
+#[cfg(all(windows, feature = "portable"))]
+#[allow(unsafe_code)]
+fn notice(message: String, error: bool) {
     use windows::{
-        Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
+        Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW},
         core::{HSTRING, w},
     };
-    let text = HSTRING::from(error.to_string());
+    let text = HSTRING::from(message);
+    let icon = if error {
+        MB_ICONERROR
+    } else {
+        MB_ICONINFORMATION
+    };
     // SAFETY: caption and error text live for the entire synchronous call.
     unsafe {
-        let _ = MessageBoxW(None, &text, w!("HappRS"), MB_OK | MB_ICONERROR);
+        let _ = MessageBoxW(None, &text, w!("HappRS"), MB_OK | icon);
     }
 }
 pub fn data_dir() -> Result<PathBuf, Failure> {

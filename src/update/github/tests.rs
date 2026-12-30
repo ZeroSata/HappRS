@@ -130,7 +130,13 @@ fn signed_offer_requires_explicit_download_and_rechecks_cache() {
     assert_eq!(fs::read(saved.join(JSON)).unwrap(), offer.bytes);
     assert_eq!(fs::read(saved.join(SIGNATURE)).unwrap(), offer.signature);
     assert_eq!(offer.download(&root, &Progress::default()).unwrap(), saved);
+    drop(offer.open_download(&saved).unwrap());
+    let path = saved.join(offer.release.package());
+    fs::write(&path, [0; ZIP.len()]).unwrap();
+    assert_eq!(offer.open_download(&saved).unwrap_err(), Error::Digest);
+    fs::write(path, ZIP).unwrap();
     fs::write(saved.join(SIGNATURE), [0; 64]).unwrap();
+    assert_eq!(offer.open_download(&saved).unwrap_err(), Error::Signature);
     assert_eq!(
         offer.download(&root, &Progress::default()),
         Err(Error::Signature.into())

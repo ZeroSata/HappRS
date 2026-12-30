@@ -8,6 +8,8 @@ portable = ["vm-renderer", "windows/Win32_UI_WindowsAndMessaging"]
 vm-renderer = ["eframe/wgpu_no_default_features", "dep:wgpu"]
 
 [dependencies]
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
+tempfile = "3"
 ed25519-dalek = "2.2"
 sha2 = "0.10"
 semver = "1"

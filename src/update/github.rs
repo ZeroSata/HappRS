@@ -151,6 +151,7 @@ impl Source {
                 return Err(Failure::Metadata);
             }
             Ok(Some(Offer {
+                key: self.key,
                 release,
                 bytes,
                 signature,
@@ -188,6 +189,7 @@ impl Latest {
 
 /// A download can only be requested for an authenticated, newer release.
 pub struct Offer {
+    key: VerifyingKey,
     release: Release,
     bytes: Vec<u8>,
     signature: Vec<u8>,
@@ -195,6 +197,21 @@ pub struct Offer {
     asset: u64,
 }
 impl Offer {
+    /// Bind installation to the exact release the user accepted, even on a cache hit.
+    pub fn open_download(&self, dir: &Path) -> Result<std::fs::File, Error> {
+        let json = super::read_limited(&dir.join(JSON), MAX_JSON)?;
+        let sig = super::read_limited(&dir.join(SIGNATURE), 64)?;
+        let release = authenticate(&json, &sig, &self.key)?;
+        if json != self.bytes || sig != self.signature {
+            return Err(Error::Signature);
+        }
+        release.require_update(&format!("v{}", self.version()), current_release_id()?)?;
+        release.open_package(dir)
+    }
+
+    pub fn database_schema(&self) -> i64 {
+        self.release.database_schema()
+    }
     pub fn version(&self) -> &str {
         self.release.version()
     }

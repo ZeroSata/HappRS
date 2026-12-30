@@ -28,6 +28,7 @@ use happrs::engine::SessionWorker;
 use happrs::session::Phase;
 use happrs::{domain::Catalog, subscriptions::Request};
 pub struct Client<'a> {
+    pub install: Option<&'a mut Option<crate::install::Request>>,
     data: &'a mut Catalog,
     pub schedule: crate::schedule::Schedule,
     options: settings::Options,
@@ -111,6 +112,7 @@ impl<'a> Client<'a> {
             #[cfg(windows)]
             component_check: Default::default(),
             updates: Default::default(),
+            install: None,
             license: None,
             add: false,
             kind: Default::default(),
@@ -198,6 +200,10 @@ impl<'a> Client<'a> {
     }
 
     fn tick(&mut self, ctx: &Context) {
+        if self.install.as_deref().is_some_and(Option::is_some) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
         self.updates.poll(ctx);
         if self.poll_reset(ctx) {
             return;
@@ -345,7 +351,7 @@ impl<'a> Client<'a> {
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::from_gray(25)))
             .show(ui, |ui| {
-                if self.maintenance.active() {
+                if self.maintenance.active() || self.closing {
                     ui.disable();
                 }
                 let area = ui.max_rect();
@@ -360,6 +366,7 @@ impl<'a> Client<'a> {
                 );
                 self.navigation(ui, nav);
                 if self.page != 4 {
+                    self.updates.cancel_confirmation();
                     self.license = None;
                     #[cfg(windows)]
                     self.component_check.leave();
