@@ -57,6 +57,26 @@ class P34Guest {
         string app = Verify("happrs.exe", "@APP@");
         string tests = Verify("p34-tests.exe", "@TEST@");
         Verify("xray.exe", "@CORE@");
+#if GEO
+        Verify("geoip.dat", "@IP@");
+        Verify("geosite.dat", "@SITE@");
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "@TAG@", Guid.NewGuid().ToString("N"));
+        var seed = new ProcessStartInfo(tests, "--ignored --exact xray::geo::tests::p64_guest") {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root
+        };
+        seed.EnvironmentVariables["LOCALAPPDATA"] = local;
+        seed.EnvironmentVariables["HAPPRS_GUEST_CHECK"] = "HappRS-P3";
+        using (var test = Process.Start(seed)) {
+            test.WaitForExit();
+            if (test.ExitCode != 0 || !File.Exists(Path.Combine(local, "HappRS", "catalog.db"))) return 5;
+        }
+        var editor = new ProcessStartInfo(app, "--wgpu") {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Root
+        };
+        editor.EnvironmentVariables["LOCALAPPDATA"] = local;
+        using (Process.Start(editor)) { return 0; }
+#else
         Console.WriteLine("HappRS @TAG@ | SHA256 OK | HTTPS TLS 1.2");
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         var check = new ProcessStartInfo(tests, "--ignored --exact xray::lab::p34_guest");
@@ -156,6 +176,7 @@ class P34Guest {
             Console.WriteLine("HappRS exit {0}", client.ExitCode);
         }
         return 0;
+#endif
 #endif
     }
     static int Main() {

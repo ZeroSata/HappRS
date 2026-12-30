@@ -9,11 +9,21 @@ pub(super) struct Panel {
     pending: Option<JoinHandle<(Option<Editor>, String)>>,
     selected: usize,
     message: String,
+    import: bool,
+    folder: String,
 }
 
 impl Panel {
     fn start(&mut self, source: i64, mut draft: Option<Editor>) {
         self.message.clear();
+        if draft.is_none() {
+            self.import = false;
+            self.folder.clear();
+        }
+        #[cfg(windows)]
+        let folder = self
+            .import
+            .then(|| std::path::PathBuf::from(self.folder.trim()));
         self.pending = Some(std::thread::spawn(move || {
             let result = (|| -> Result<(), String> {
                 let path = platform::database(false).map_err(|_| "Каталог недоступен")?;
@@ -23,7 +33,15 @@ impl Panel {
                 )
                 .map_err(|_| "Каталог недоступен")?;
                 if let Some(editor) = &mut draft {
-                    editor.save(&mut db, platform::protect)?;
+                    let previous = editor.profiles.assets.clone();
+                    #[cfg(windows)]
+                    if !editor.locked() {
+                        crate::xray::geo::prepare(&mut editor.profiles, folder.as_deref())?;
+                    }
+                    if let Err(message) = editor.save(&mut db, platform::protect) {
+                        editor.profiles.assets = previous;
+                        return Err(message);
+                    }
                     draft = None;
                 } else {
                     let tx = db.transaction().map_err(|_| "Каталог недоступен")?;
@@ -47,6 +65,7 @@ impl Panel {
             if !task.is_finished() {
                 self.pending = Some(task);
                 ui.spinner();
+                ui.label("Проверяем данные маршрутизации…");
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(50));
                 return;
@@ -153,11 +172,46 @@ impl Panel {
             if profiles.active.is_none() {
                 ui.weak("Профиль отключён. По умолчанию используется Proxy.");
             }
+            #[cfg(windows)]
+            {
+                ui.separator();
+                if let Some([ip, site]) = &profiles.assets {
+                    ui.label(format!(
+                        "Базы группы · GeoIP {} · GeoSite {}",
+                        &ip[..8],
+                        &site[..8]
+                    ));
+                }
+                ui.checkbox(&mut self.import, "Обновить GeoIP и GeoSite при сохранении");
+                if self.import {
+                    ui.label("Папка с geoip.dat и geosite.dat из доверенного источника");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut self.folder)
+                                .hint_text(r"C:\Geo")
+                                .desired_width(360.),
+                        );
+                        if ui.button("Папка приложения").clicked()
+                            && let Ok(exe) = std::env::current_exe()
+                            && let Some(parent) = exe.parent()
+                        {
+                            self.folder = parent.to_string_lossy().into_owned();
+                        }
+                    });
+                    ui.weak("Правила и обе базы будут сохранены только после проверки Xray.");
+                }
+            }
         }
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             if !locked {
-                save = ui.button("Сохранить изменения").clicked();
+                save = ui
+                    .button(if self.message.is_empty() {
+                        "Сохранить изменения"
+                    } else {
+                        "Повторить сохранение"
+                    })
+                    .clicked();
             }
             if ui.button("Закрыть без сохранения").clicked() {
                 self.editor = None;
@@ -198,12 +252,20 @@ fn edit_profile(ui: &mut Ui, p: &mut Profile) {
                     Kind::Domain => "Домен",
                     Kind::Ip => "IP / CIDR",
                     Kind::Process => "Приложение",
+                    Kind::GeoIp => "GeoIP",
+                    Kind::GeoSite => "GeoSite",
                 };
                 ComboBox::from_id_salt("kind")
                     .width(110.)
                     .selected_text(label(r.kind))
                     .show_ui(ui, |ui| {
-                        for k in [Kind::Domain, Kind::Ip, Kind::Process] {
+                        for k in [
+                            Kind::Domain,
+                            Kind::Ip,
+                            Kind::Process,
+                            Kind::GeoIp,
+                            Kind::GeoSite,
+                        ] {
                             ui.selectable_value(&mut r.kind, k, label(k));
                         }
                     });
@@ -211,6 +273,8 @@ fn edit_profile(ui: &mut Ui, p: &mut Profile) {
                     Kind::Domain => "example.org",
                     Kind::Ip => "192.0.2.0/24",
                     Kind::Process => "app.exe",
+                    Kind::GeoIp => "private",
+                    Kind::GeoSite => "google",
                 };
                 ui.add(
                     TextEdit::singleline(&mut r.value)

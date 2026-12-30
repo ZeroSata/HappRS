@@ -46,7 +46,9 @@ fn configure_routes(
         out.push(json!({"tag":"block","protocol":"blackhole"}));
     }
     let inputs = c["inbounds"].as_array_mut().unwrap();
-    if p.rules.iter().any(|r| r.kind == Kind::Domain)
+    if p.rules
+        .iter()
+        .any(|r| matches!(r.kind, Kind::Domain | Kind::GeoSite))
         && let Some(tun) = inputs.iter_mut().find(|i| i["tag"] == "tun")
     {
         tun["sniffing"] =
@@ -339,6 +341,30 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn geo_rules_use_typed_fields_and_tun_sniffing() {
+        use crate::routing::Kind;
+        let mut config = routed();
+        let rules = &mut config.routing.as_mut().unwrap().rules;
+        rules[0].kind = Kind::GeoSite;
+        rules[0].value = "google".into();
+        rules[1].kind = Kind::GeoIp;
+        rules[1].value = "private".into();
+        for tun in [None, Some(test_tun())] {
+            let bytes = config.for_session(12001, tun.as_ref()).unwrap();
+            let c: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let offset = if tun.is_some() {
+                assert_eq!(c["inbounds"][2]["sniffing"]["routeOnly"], true);
+                2
+            } else {
+                0
+            };
+            let rules = &c["routing"]["rules"];
+            assert_eq!(rules[offset]["domain"][0], "geosite:google");
+            assert_eq!(rules[offset + 1]["ip"][0], "geoip:private");
+        }
+    }
+
     #[test]
     #[ignore = "requires verified local Xray executable, syntax check only"]
     fn routing_xray_syntax() {

@@ -1,4 +1,5 @@
 // Windows adapter for the real core.
+pub(crate) mod geo;
 use crate::platform::{self, proxy::Lease, wininet};
 use happrs::engine::traffic::{Bytes, Counters};
 use happrs::{
@@ -24,8 +25,15 @@ fn verified(file: &Path) -> Option<File> {
     verified_hash(file, SHA256)
 }
 fn verified_hash(file: &Path, expected: &str) -> Option<File> {
+    let (image, digest) = hashed(file, u64::MAX)?;
+    digest.eq_ignore_ascii_case(expected).then_some(image)
+}
+fn hashed(file: &Path, limit: u64) -> Option<(File, String)> {
     // FILE_SHARE_READ denies replacement/writes through process creation.
     let mut image = File::options().read(true).share_mode(1).open(file).ok()?;
+    if !(1..=limit).contains(&image.metadata().ok()?.len()) {
+        return None;
+    }
     let hash = HashAlgorithmProvider::OpenAlgorithm(&"SHA256".into())
         .ok()?
         .CreateHash()
@@ -40,12 +48,10 @@ fn verified_hash(file: &Path, expected: &str) -> Option<File> {
             .ok()?;
     }
     let digest = CryptographicBuffer::EncodeToHexString(&hash.GetValueAndReset().ok()?).ok()?;
-    String::from_utf16(&digest)
-        .ok()?
-        .eq_ignore_ascii_case(expected)
-        .then_some(image)
+    Some((image, String::from_utf16(&digest).ok()?))
 }
 struct Core {
+    _assets: Option<geo::Bundle>,
     child: Box<dyn ChildWrapper>,
     ports: Ports,
     metrics: u16,
@@ -54,12 +60,13 @@ struct Core {
 impl Core {
     #[cfg(test)]
     fn spawn(path: &Path, config: ValidatedConfig) -> Result<Self, Error> {
-        Self::start(path, config, None)
+        Self::start(path, config, None, None)
     }
     fn start(
         path: &Path,
         config: ValidatedConfig,
         tun: Option<&happrs::engine::tun::Plan>,
+        assets: Option<geo::Bundle>,
     ) -> Result<Self, Error> {
         let _verified = verified(path).ok_or(Error::Integrity)?;
         let ports = config.attempt().ports;
@@ -70,6 +77,9 @@ impl Core {
         let port = metrics.local_addr().map_err(|_| Error::Occupied)?.port();
         let bytes = config.for_session(port, tun).map_err(Error::Config)?;
         let mut command = CommandWrap::with_new(path, |cmd| {
+            if let Some(bundle) = &assets {
+                bundle.configure(cmd);
+            }
             cmd.args(["run", "-config", "stdin:", "-format", "json"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -85,6 +95,7 @@ impl Core {
             .write_all(&bytes)
             .map_err(|_| Error::Exited)?;
         Ok(Self {
+            _assets: assets,
             child,
             ports,
             metrics: port,
@@ -232,12 +243,18 @@ impl Engine for Xray {
             platform::protect(blob, false).ok()
         })
         .ok_or(Error::Profile)?;
-        let profile = happrs::routing::for_node(&db, attempt.server, platform::protect)
+        let route = happrs::routing::resolve(&db, attempt.server, platform::protect)
             .map_err(|_| Error::Routing)?;
         db.commit().map_err(|_| Error::Profile)?;
+        let assets = route
+            .as_ref()
+            .and_then(|r| r.assets.as_ref())
+            .map(geo::open)
+            .transpose()
+            .map_err(|_| Error::Routing)?;
         let config = ValidatedConfig::parse(attempt, &input)
             .map_err(Error::Config)?
-            .with_routing(profile);
+            .with_routing(route.map(|r| r.profile));
         let path = std::env::current_exe()
             .map_err(|_| Error::Spawn)?
             .with_file_name("xray.exe");
@@ -250,6 +267,7 @@ impl Engine for Xray {
             &path,
             config,
             self.tunnel.as_ref().map(|t| &t.plan),
+            assets,
         )?);
         self.state = Some(Health::Starting);
         Ok(())
@@ -453,6 +471,7 @@ mod lab {
                     &path,
                     ValidatedConfig::parse(a, &link).unwrap(),
                     engine.tunnel.as_ref().map(|t| &t.plan),
+                    None,
                 )
                 .unwrap(),
             );

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery, [switch]$RoutingCheck)
+param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery, [switch]$RoutingCheck, [switch]$GeoCheck)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location "$PSScriptRoot\..\.."
@@ -18,12 +18,20 @@ try {
     if ($TunCheck -and ($Portable -or $Graphical)) { throw 'Use -TunCheck alone' }
     $prefix = if ($TunRecovery) { 'P62' } elseif ($LiveTun) { 'P61' } elseif ($TunCheck) { 'P60' } elseif ($Portable) { 'P50' } else { 'P34' }
     if ($RoutingCheck) { $prefix = 'P63' }
+    if ($GeoCheck) {
+        if ($Graphical -or $Portable -or $TunCheck) { throw 'Use -GeoCheck alone' }
+        $prefix = 'P64'
+    }
     $tag = "$prefix-$head-$(Get-Date -Format yyyyMMddHHmmss)"
     $dest = (New-Item -ItemType Directory -Path "target\vm-lab\Builds\$tag").FullName
     $archive = "target\vm-lab\Xray-windows-64-v26.12.22.zip"
     if ((Get-FileHash $archive).Hash -ne '911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d') { throw 'Unexpected Xray archive' }
     tar -xf $archive -C $dest xray.exe LICENSE wintun.dll LICENSE-Wintun
     if ($LASTEXITCODE) { throw 'Archive extraction failed' }
+    if ($GeoCheck) {
+        tar -xf $archive -C $dest geoip.dat geosite.dat
+        if ($LASTEXITCODE) { throw 'Missing DAT files' }
+    }
     if ((Get-FileHash "$dest\wintun.dll").Hash -ne 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce') { throw 'Wintun mismatch' }
     $core = (Get-FileHash "$dest\xray.exe").Hash
     if ($core -ne 'ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb') { throw 'Core mismatch' }
@@ -55,6 +63,9 @@ try {
     $appHash = (Get-FileHash "$dest\happrs.exe").Hash
     $testHash = (Get-FileHash "$dest\p34-tests.exe").Hash
     $source = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Guest.cs"
+    if ($GeoCheck) {
+        $source = $source.Replace('@IP@',(Get-FileHash "$dest\geoip.dat").Hash).Replace('@SITE@',(Get-FileHash "$dest\geosite.dat").Hash)
+    }
     if ($TunCheck) {
         $source = (Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P60Guest.cs").Replace('@DLL@',(Get-FileHash "$dest\wintun.dll").Hash)
     }
@@ -66,11 +77,12 @@ try {
     $launcherOptions = @()
     if ($LiveTun) { $launcherOptions = @('/define:LIVE_TUN') }
     if ($RoutingCheck) { $launcherOptions = @('/define:ROUTING_CHECK') }
+    if ($GeoCheck) { $launcherOptions = @('/target:winexe','/define:GUI,GEO') }
     if ($Graphical) { $launcherOptions = @('/target:winexe','/define:GUI') }
     if ($Portable) { $launcherOptions = @('/target:winexe','/define:GUI,PORTABLE') }
     & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 @launcherOptions "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"
     if ($LASTEXITCODE) { throw 'Guest launcher build failed' }
-    if (!$Portable -and !$TunCheck) {
+    if (!$Portable -and !$TunCheck -and !$GeoCheck) {
         $links = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Links.cs"
         $links.Replace('@APP@',$appHash).Replace('@TAG@',$tag) | Set-Content -Encoding UTF8 "$dest\links.cs"
         & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$dest\HappRS-Links-$tag.exe" "$dest\links.cs"

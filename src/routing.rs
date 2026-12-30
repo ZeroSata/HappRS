@@ -16,6 +16,8 @@ pub enum Kind {
     Domain,
     Ip,
     Process,
+    GeoIp,
+    GeoSite,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +39,8 @@ pub struct Profile {
 pub struct Profiles {
     pub active: Option<usize>,
     pub items: Vec<Profile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets: Option<[String; 2]>,
 }
 pub struct Editor {
     source: i64,
@@ -82,6 +86,17 @@ impl Rule {
                 Some(("domain", format!("domain:{}", v.to_ascii_lowercase())))
             }
             Kind::Ip if network(v) => Some(("ip", v.into())),
+            Kind::GeoIp | Kind::GeoSite
+                if (1..=128).contains(&v.len())
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) =>
+            {
+                if self.kind == Kind::GeoIp {
+                    Some(("ip", format!("geoip:{v}")))
+                } else {
+                    Some(("domain", format!("geosite:{v}")))
+                }
+            }
             Kind::Process => {
                 let name = v.to_lowercase();
                 let stem = name.strip_suffix(".exe").unwrap_or(&name);
@@ -98,7 +113,20 @@ impl Rule {
     }
 }
 impl Profiles {
+    pub fn geo_rules(&self) -> impl Iterator<Item = &Rule> {
+        self.items
+            .iter()
+            .flat_map(|p| &p.rules)
+            .filter(|r| matches!(r.kind, Kind::GeoIp | Kind::GeoSite))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
+        if self.assets.as_ref().is_some_and(|pair| {
+            pair.iter()
+                .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+        }) {
+            return Err("Повреждена версия баз маршрутизации".into());
+        }
         if self.items.len() > 32 || self.active.is_some_and(|i| i >= self.items.len()) {
             return Err("Проверьте выбор профиля. Максимум 32 профиля".into());
         }
@@ -199,6 +227,12 @@ impl Editor {
             self.profiles.items = old.profiles.items;
         }
         self.profiles.validate()?;
+        if !old.locked
+            && self.profiles.assets.is_none()
+            && self.profiles.geo_rules().next().is_some()
+        {
+            return Err("Сначала проверьте GeoIP и GeoSite".into());
+        }
         let plain =
             Zeroizing::new(serde_json::to_vec(&(self.source, &self.profiles)).map_err(|_| DB)?);
         let payload = protect(&plain, true).map_err(|_| DB)?;
@@ -219,6 +253,19 @@ pub fn for_node(
     node: i64,
     protect: Protect,
 ) -> Result<Option<Profile>, String> {
+    Ok(resolve(db, node, protect)?.map(|r| r.profile))
+}
+
+pub struct Resolved {
+    pub profile: Profile,
+    pub assets: Option<[String; 2]>,
+}
+
+pub fn resolve(
+    db: &rusqlite::Transaction<'_>,
+    node: i64,
+    protect: Protect,
+) -> Result<Option<Resolved>, String> {
     let source = db
         .query_row(
             "SELECT n.source FROM nodes n JOIN route_sets r ON n.source=r.source WHERE n.id=?",
@@ -237,5 +284,20 @@ pub fn for_node(
     if editor.locked {
         return Err(LOCK.into());
     }
-    Ok(Some(editor.profiles.items.swap_remove(i)))
+    let profile = editor.profiles.items.swap_remove(i);
+    let assets = if profile
+        .rules
+        .iter()
+        .any(|r| matches!(r.kind, Kind::GeoIp | Kind::GeoSite))
+    {
+        Some(
+            editor
+                .profiles
+                .assets
+                .ok_or("Отсутствуют базы маршрутизации")?,
+        )
+    } else {
+        None
+    };
+    Ok(Some(Resolved { profile, assets }))
 }

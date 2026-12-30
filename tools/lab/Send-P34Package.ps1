@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^P(34|44|50|60|61|62|63)-[a-f0-9]{7,40}-\d{14}$')][string]$Tag,
+    [Parameter(Mandatory)][ValidatePattern('^P(34|44|50|60|61|62|63|64)-[a-f0-9]{7,40}-\d{14}$')][string]$Tag,
     [switch]$NoConnect
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,7 @@ try {
     $links = "HappRS-Links-$Tag.exe"
     $files = @('happrs.exe','p34-tests.exe','xray.exe','LICENSE','LICENSE-circle-flags','LICENSE-lucide',$launcher)
     if (Test-Path -LiteralPath "$package\wintun.dll") { $files += @('wintun.dll','LICENSE-Wintun') }
+    if ($Tag -match '^P64-') { $files += @('geoip.dat','geosite.dat') }
     if ($Tag -match '^P(44|50)-') { $files += @('README.txt','SHA256SUMS.txt') }
     if (Test-Path -LiteralPath "$package\$links") { $files += $links }
     $manifest = Get-Content -LiteralPath "$package\manifest.txt"

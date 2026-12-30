@@ -6,6 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 fn activate(db: &mut Connection, source: i64, rules: Vec<Rule>, fallback: Action) {
     let mut editor = Editor::open(db, source, platform::protect).unwrap();
     editor.profiles = Profiles {
+        assets: None,
         active: Some(0),
         items: vec![Profile {
             name: "P63".into(),
