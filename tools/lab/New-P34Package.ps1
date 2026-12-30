@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery, [switch]$RoutingCheck, [switch]$GeoCheck, [switch]$LiveGeo)
+param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery, [switch]$RoutingCheck, [switch]$GeoCheck, [switch]$LiveGeo, [switch]$MaintenanceCheck)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location "$PSScriptRoot\..\.."
@@ -9,6 +9,10 @@ try {
     if ($LASTEXITCODE -or $head -notmatch '^[a-f0-9]{7,40}$') { throw 'Missing commit' }
     $dirty = git status --porcelain -- src tests Cargo.toml Cargo.lock build.rs assets
     if ($LASTEXITCODE -or $dirty) { throw 'Uncommitted Rust sources' }
+    if ($MaintenanceCheck) {
+        if ($RoutingCheck -or $GeoCheck -or $LiveGeo) { throw 'Use -MaintenanceCheck alone' }
+        $RoutingCheck = $true
+    }
     if ($LiveGeo) {
         if ($RoutingCheck -or $GeoCheck) { throw 'Use -LiveGeo alone' }
         $RoutingCheck = $true
@@ -23,6 +27,7 @@ try {
     $prefix = if ($TunRecovery) { 'P62' } elseif ($LiveTun) { 'P61' } elseif ($TunCheck) { 'P60' } elseif ($Portable) { 'P50' } else { 'P34' }
     if ($RoutingCheck) { $prefix = 'P63' }
     if ($LiveGeo) { $prefix = 'P65' }
+    if ($MaintenanceCheck) { $prefix = 'P71' }
     if ($GeoCheck) {
         if ($Graphical -or $Portable -or $TunCheck) { throw 'Use -GeoCheck alone' }
         $prefix = 'P64'
@@ -82,6 +87,7 @@ try {
     $launcherOptions = @()
     if ($LiveTun) { $launcherOptions = @('/define:LIVE_TUN') }
     if ($RoutingCheck) { $launcherOptions = @('/define:ROUTING_CHECK') }
+    if ($MaintenanceCheck) { $launcherOptions = @('/define:MAINTENANCE') }
     if ($LiveGeo) { $launcherOptions = @('/define:LIVE_GEO') }
     if ($GeoCheck) { $launcherOptions = @('/target:winexe','/define:GUI,GEO') }
     if ($Graphical) { $launcherOptions = @('/target:winexe','/define:GUI') }

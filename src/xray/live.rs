@@ -1,6 +1,6 @@
 //! Explicit Hyper-V test. No credentials, response bodies or addresses in output.
 mod recovery;
-mod routes;
+pub(crate) mod routes;
 use super::*;
 use crate::platform::{proxy::Backend, tun::Network};
 use happrs::{
@@ -63,7 +63,7 @@ fn selected() -> (i64, Option<i64>) {
         .map(|n| n.id);
     (id, alternative)
 }
-fn system(name: &str) -> Command {
+pub(crate) fn system(name: &str) -> Command {
     Command::new(
         Path::new(&std::env::var_os("SystemRoot").unwrap())
             .join("System32")
@@ -77,7 +77,7 @@ fn ipv6() -> Option<IpAddr> {
         .filter_map(|s| s.trim().parse::<IpAddr>().ok())
         .find(|a| a.is_ipv6() && !a.is_loopback() && !a.is_unspecified())
 }
-fn curl(ip: IpAddr) -> bool {
+pub(crate) fn curl(ip: IpAddr) -> bool {
     let addr = if ip.is_ipv6() {
         format!("[{ip}]")
     } else {

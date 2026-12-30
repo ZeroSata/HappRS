@@ -25,7 +25,7 @@ class P60Guest {
             var elevated = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName) {
                 UseShellExecute = true, Verb = "runas"
             });
-#if ROUTING_CHECK || LIVE_GEO
+#if ROUTING_CHECK || LIVE_GEO || MAINTENANCE
             elevated.WaitForExit();
             if (elevated.ExitCode != 0) return elevated.ExitCode;
 #endif
@@ -42,8 +42,10 @@ class P60Guest {
         Verify("xray.exe","@CORE@");
         Verify("wintun.dll","@DLL@");
         var check = new ProcessStartInfo(Verify("p34-tests.exe","@TEST@"),
-#if ROUTING_CHECK || LIVE_GEO
-#if LIVE_GEO
+#if ROUTING_CHECK || LIVE_GEO || MAINTENANCE
+#if MAINTENANCE
+            "--ignored --exact ui::maintenance::live::p71_guest --nocapture");
+#elif LIVE_GEO
             "--ignored --exact xray::live::routes::categories::p65_guest --nocapture");
         Verify("geoip.dat","@IP@");
         Verify("geosite.dat","@SITE@");
@@ -70,11 +72,21 @@ class P60Guest {
         check.UseShellExecute = false;
         check.WorkingDirectory = Root;
         check.EnvironmentVariables["HAPPRS_GUEST_CHECK"] = "HappRS-P3";
+#if MAINTENANCE
+        check.EnvironmentVariables["HAPPRS_P71_RESULT"] = Path.Combine(run, Guid.NewGuid().ToString("N"));
+#endif
         using (var test = Process.Start(check)) {
             test.WaitForExit();
             Console.WriteLine("Guest check exit code: " + test.ExitCode);
-#if ROUTING_CHECK || LIVE_GEO
+#if ROUTING_CHECK || LIVE_GEO || MAINTENANCE
+#if MAINTENANCE
+            if (test.ExitCode == 0 && File.Exists(check.EnvironmentVariables["HAPPRS_P71_RESULT"])) {
+                System.Windows.Forms.MessageBox.Show(
+                    File.ReadAllText(check.EnvironmentVariables["HAPPRS_P71_RESULT"]), "@TAG@");
+            }
+#else
             if (test.ExitCode == 0) System.Threading.Thread.Sleep(12000);
+#endif
             else Console.ReadLine();
 #else
             Console.ReadLine();

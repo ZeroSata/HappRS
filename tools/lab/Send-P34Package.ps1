@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^P(34|44|50|60|61|62|63|64|65)-[a-f0-9]{7,40}-\d{14}$')][string]$Tag,
+    [Parameter(Mandatory)][ValidatePattern('^P(34|44|50|60|61|62|63|64|65|71)-[a-f0-9]{7,40}-\d{14}$')][string]$Tag,
     [switch]$NoConnect
 )
 $ErrorActionPreference = 'Stop'

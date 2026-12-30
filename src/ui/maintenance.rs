@@ -299,3 +299,6 @@ impl Client<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod live;

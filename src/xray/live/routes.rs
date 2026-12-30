@@ -4,7 +4,7 @@ use super::*;
 use happrs::routing::{self, Action, Editor, Kind, Profile, Profiles, Rule};
 use rusqlite::{Connection, OpenFlags};
 
-fn activate(db: &mut Connection, source: i64, rules: Vec<Rule>, fallback: Action) {
+pub(crate) fn activate(db: &mut Connection, source: i64, rules: Vec<Rule>, fallback: Action) {
     let mut editor = Editor::open(db, source, platform::protect).unwrap();
     editor.profiles = Profiles {
         assets: None,
@@ -39,7 +39,7 @@ fn editor_check() {
     println!("Independent profiles after reopen: OK");
 }
 
-fn request(tun: bool, ip: IpAddr, blocked: bool) -> bool {
+pub(crate) fn request(tun: bool, ip: IpAddr, blocked: bool) -> bool {
     https(
         tun,
         Some(("example.com", ip)),
@@ -86,7 +86,7 @@ fn https(
     }
 }
 
-fn snapshot() -> (Connection, i64, i64) {
+pub(crate) fn snapshot() -> (Connection, i64, i64) {
     super::super::lab::require_guest();
     let path = platform::database(false).unwrap();
     assert!(!path.exists());

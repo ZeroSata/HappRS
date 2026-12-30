@@ -403,7 +403,7 @@ mod tests {
     }
 }
 #[cfg(test)]
-mod live;
+pub(crate) mod live;
 #[cfg(test)]
 mod lab {
     use super::*;
