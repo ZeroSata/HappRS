@@ -8,6 +8,9 @@ portable = ["vm-renderer", "windows/Win32_UI_WindowsAndMessaging"]
 vm-renderer = ["eframe/wgpu_no_default_features", "dep:wgpu"]
 
 [dependencies]
+ed25519-dalek = "2.2"
+sha2 = "0.10"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = "1.9.2"
@@ -36,4 +39,5 @@ winresource = { version = "0.1.34", default-features = false }
 ico = "0.5"
 
 [dev-dependencies]
+getrandom = "0.4"
 qrcode = { version = "0.15.0", default-features = false }

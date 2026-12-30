@@ -123,6 +123,27 @@ fn launch() -> Result<(), Failure> {
     storage::save(&mut db, &catalog).map_err(|_| Failure::Storage)
 }
 fn main() -> ExitCode {
+    // Offline preflight only. No UI, catalog access, extraction or Xray launch.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|s| s == "--verify-update") {
+        let (Some(dir), Some(tag), None) = (args.next(), args.next(), args.next()) else {
+            return ExitCode::from(5);
+        };
+        let Some(tag) = tag.to_str() else {
+            return ExitCode::from(5);
+        };
+        let dir = std::path::Path::new(&dir);
+        return match happrs::update::Release::from_dir(dir).and_then(|release| {
+            release.require_update(tag, 0)?;
+            release.open_package(dir)
+        }) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("Update rejected: {error:?}");
+                ExitCode::from(8)
+            }
+        };
+    }
     if std::env::args_os().skip(1).eq(["--demo", "--mock-core"]) {
         return if happrs::engine::mock::child().is_ok() {
             ExitCode::SUCCESS

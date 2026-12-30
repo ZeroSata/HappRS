@@ -2,6 +2,8 @@ pub(crate) mod provider;
 use crate::domain::{Catalog, Group, Metadata, Node};
 use rusqlite::{Connection, Result, params};
 
+pub const SCHEMA: i64 = 5;
+
 pub fn load(db: &mut Connection, demo: bool) -> Result<Catalog> {
     load_with(db, demo, |_, _| Err("no adapter".into()))
 }
@@ -25,7 +27,7 @@ pub fn load_with(
  INSERT INTO nodes VALUES(11,1,'Хельсинки','Демонстрация',1),(12,1,'Стокгольм (центр)','Демонстрация',2),(21,2,'Хельсинки','Демонстрация',1),(22,2,'Амстердам • очень длинное название для проверки масштаба','Демонстрация',2);")?;
             }
         }
-        1..=5 => (),
+        1..=SCHEMA => (),
         _ => return Err(rusqlite::Error::InvalidQuery),
     }
     if version < 2 {

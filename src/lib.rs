@@ -8,3 +8,4 @@ pub mod routing;
 pub mod session;
 pub mod storage;
 pub mod subscriptions;
+pub mod update;
