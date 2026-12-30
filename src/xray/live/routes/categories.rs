@@ -7,13 +7,13 @@ struct Target {
     kind: Kind,
     category: &'static str,
     miss: &'static str,
-    example: Option<IpAddr>,
+    resolve: Option<(&'static str, IpAddr)>,
     url: &'static str,
     marker: &'static str,
 }
 impl Target {
     fn request(&self, tun: bool, blocked: bool) -> bool {
-        https(tun, self.example, self.url, self.marker, blocked)
+        https(tun, self.resolve, self.url, self.marker, blocked)
     }
 
     fn rule(&self, action: Action, miss: bool) -> Rule {
@@ -41,7 +41,7 @@ fn targets() -> [Target; 2] {
             kind: Kind::GeoIp,
             category: "cloudflare",
             miss: "private",
-            example: None,
+            resolve: None,
             url: "https://1.1.1.1/cdn-cgi/trace",
             marker: "h=1.1.1.1",
         },
@@ -49,7 +49,7 @@ fn targets() -> [Target; 2] {
             kind: Kind::GeoIp,
             category: "google",
             miss: "private",
-            example: None,
+            resolve: None,
             url: "https://8.8.8.8/resolve?name=example.com&type=A",
             marker: "example.com.",
         },
@@ -57,22 +57,39 @@ fn targets() -> [Target; 2] {
     .into_iter()
     .find(|t| t.request(true, false))
     .expect("No direct IP control");
-    let site = Target {
-        kind: Kind::GeoSite,
-        category: "test",
-        miss: "google",
-        example: Some(
-            ("example.com", 443)
-                .to_socket_addrs()
-                .unwrap()
-                .find(|a| a.is_ipv4())
-                .unwrap()
-                .ip(),
+    // These are domain suffixes in the bundled DAT, not substring matches.
+    let site = [
+        (
+            "www.cloudflare.com",
+            "cloudflare",
+            "https://www.cloudflare.com/cdn-cgi/trace",
+            "h=www.cloudflare.com",
         ),
-        url: "https://example.com/",
-        marker: "Example Domain",
-    };
-    assert!(site.request(true, false), "No direct domain control");
+        (
+            "www.iana.org",
+            "category-orgs",
+            "https://www.iana.org/domains/reserved",
+            "Example Domains",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(host, category, url, marker)| {
+        let ip = (host, 443)
+            .to_socket_addrs()
+            .ok()?
+            .find(|a| a.is_ipv4())?
+            .ip();
+        let target = Target {
+            kind: Kind::GeoSite,
+            category,
+            miss: "google",
+            resolve: Some((host, ip)),
+            url,
+            marker,
+        };
+        target.request(true, false).then_some(target)
+    })
+    .expect("No direct domain control");
     println!(
         "Direct controls OK: GeoIP={} GeoSite={}",
         literal.category, site.category
@@ -105,7 +122,8 @@ fn p65_guest() {
                 items: vec![Profile {
                     name: "P65".into(),
                     fallback,
-                    rules: vec![ip.rule(ip_action, miss), site.rule(site_action, miss)],
+                    // A site can be hosted on the same network as the IP control.
+                    rules: vec![site.rule(site_action, miss), ip.rule(ip_action, miss)],
                 }],
             };
             crate::xray::geo::prepare(&mut editor.profiles, exe.parent()).unwrap();
@@ -149,7 +167,7 @@ fn p65_guest() {
     }
     assert!(results.iter().all(|r| r.2 && r.3));
     println!(
-        "P65 OK: {}, test; 8 sessions; DNS/routes/WinINet restored",
-        ip.category
+        "P65 OK: IP={}, Site={}; 8 sessions; DNS/routes/WinINet restored",
+        ip.category, site.category
     );
 }

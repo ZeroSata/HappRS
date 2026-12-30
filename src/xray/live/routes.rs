@@ -42,14 +42,20 @@ fn editor_check() {
 fn request(tun: bool, ip: IpAddr, blocked: bool) -> bool {
     https(
         tun,
-        Some(ip),
+        Some(("example.com", ip)),
         "https://example.com/",
         "Example Domain",
         blocked,
     )
 }
 
-fn https(tun: bool, example: Option<IpAddr>, url: &str, marker: &str, blocked: bool) -> bool {
+fn https(
+    tun: bool,
+    resolve: Option<(&str, IpAddr)>,
+    url: &str,
+    marker: &str,
+    blocked: bool,
+) -> bool {
     let mut cmd = system("curl.exe");
     cmd.args([
         "-q",
@@ -61,8 +67,8 @@ fn https(tun: bool, example: Option<IpAddr>, url: &str, marker: &str, blocked: b
     ]);
     if tun {
         cmd.args(["--noproxy", "*"]);
-        if let Some(ip) = example {
-            cmd.args(["--resolve", &format!("example.com:443:{ip}")]);
+        if let Some((host, ip)) = resolve {
+            cmd.args(["--resolve", &format!("{host}:443:{ip}")]);
         }
     } else {
         cmd.args(["--proxy", "http://127.0.0.1:10809", "--noproxy", ""]);
