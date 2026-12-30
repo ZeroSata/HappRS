@@ -49,7 +49,7 @@ pub(crate) fn request(tun: bool, ip: IpAddr, blocked: bool) -> bool {
     )
 }
 
-fn https(
+pub(crate) fn https(
     tun: bool,
     resolve: Option<(&str, IpAddr)>,
     url: &str,
@@ -82,7 +82,16 @@ fn https(
         println!("Block: curl exit {:?}", out.status.code());
         matches!(out.status.code(), Some(35 | 52 | 56)) && body.trim() == "000"
     } else {
-        out.status.success() && body.ends_with("200") && body.contains(marker)
+        let ok = out.status.success() && body.ends_with("200") && body.contains(marker);
+        if !ok {
+            println!(
+                "HTTPS failed: curl {:?}, HTTP 200={}, marker={}",
+                out.status.code(),
+                body.ends_with("200"),
+                body.contains(marker)
+            );
+        }
+        ok
     }
 }
 

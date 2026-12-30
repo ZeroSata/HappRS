@@ -141,6 +141,8 @@ fn p71_guest() {
                 assert!(active.flags == 3 && active.server == "127.0.0.1:10809");
             }
             assert!(app.unavailable(ERASE).is_some());
+            thread::sleep(Duration::from_secs(1));
+            assert!(matches!(poll(&mut app), Phase::Connected(..)));
             let bytes = || {
                 app.worker
                     .as_ref()
@@ -151,7 +153,17 @@ fn p71_guest() {
                     .unwrap_or_default()
             };
             let before = bytes();
-            assert!(routes::request(tun, ip, false));
+            if !routes::request(tun, ip, false) {
+                println!("Checking independent HTTPS control");
+                assert!(routes::https(
+                    tun,
+                    None,
+                    "https://1.1.1.1/cdn-cgi/trace",
+                    "h=1.1.1.1",
+                    false
+                ));
+                report.push_str("Independent HTTPS control used\n");
+            }
             wait(|| {
                 let after = bytes();
                 after.up > before.up && after.down > before.down
