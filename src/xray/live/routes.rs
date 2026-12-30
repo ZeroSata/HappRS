@@ -88,9 +88,51 @@ fn p63_guest() {
     let mut db = Connection::open(path).unwrap();
     storage::load_with(&mut db, false, platform::protect).unwrap();
     let (id, _) = selected();
-    let source = db
+    let source: i64 = db
         .query_row("SELECT source FROM nodes WHERE id=?", [id], |r| r.get(0))
         .unwrap();
+    let (source, id) = if Editor::open(&db, source, platform::protect)
+        .unwrap()
+        .locked()
+    {
+        use happrs::subscriptions::{Request, update};
+        let record =
+            storage::server_profile(&db, id, |v| platform::protect(v, false).ok()).unwrap();
+        let local = update(
+            &mut db,
+            Request::Add {
+                name: "P63 local".into(),
+                remote: false,
+                input: record.to_string(),
+            },
+            &std::sync::atomic::AtomicBool::new(false),
+            platform::protect,
+            |_| unreachable!("Local import must not download"),
+        )
+        .unwrap();
+        let group = local
+            .groups
+            .iter()
+            .find(|g| !g.remote && g.name == "P63 local")
+            .unwrap();
+        assert_eq!(group.nodes.len(), 1);
+        let node = group.nodes[0].id;
+        let imported =
+            storage::server_profile(&db, node, |v| platform::protect(v, false).ok()).unwrap();
+        assert!(
+            record == imported,
+            "Local import changed the selected outbound"
+        );
+        assert!(
+            Editor::open(&db, source, platform::protect)
+                .unwrap()
+                .locked()
+        );
+        println!("8bit JSON locked, testing identical local outbound");
+        (group.id, node)
+    } else {
+        (source, id)
+    };
     editor_check();
     let net = Network::read().unwrap();
     let proxy = wininet::Windows.read().unwrap();
