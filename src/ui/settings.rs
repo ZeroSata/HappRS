@@ -204,7 +204,13 @@ impl Client<'_> {
         *ui.visuals_mut() = Visuals::dark();
         ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| self.settings_body(ui));
+            .show(ui, |ui| {
+                self.settings_body(ui);
+                ui.separator();
+                if ui.button("О программе  ›").clicked() {
+                    self.page = 4;
+                }
+            });
     }
     fn settings_body(&mut self, ui: &mut Ui) {
         let mut changed = false;

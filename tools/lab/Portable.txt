@@ -32,5 +32,6 @@ wintun.dll. При выборе IPv4 трафик IPv6 может идти вн�
 отключения закройте клиент и удалите папку с распакованными файлами.
 
 Ядро Xray-core v26.12.22 · https://github.com/XTLS/Xray-core/releases/tag/v26.12.22
-Лицензия ядра в LICENSE. Лицензии графики в LICENSE-circle-flags
+Версии и лицензии доступны в разделе «О программе» без подключения к сети.
+Лицензия ядра в LICENSE, Wintun в LICENSE-Wintun. Лицензии графики в LICENSE-circle-flags
 и LICENSE-lucide. SHA256SUMS.txt содержит контрольные суммы файлов.

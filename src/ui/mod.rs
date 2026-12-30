@@ -1,3 +1,4 @@
+mod about;
 mod catalog;
 mod dialogs;
 mod intake;
@@ -48,6 +49,7 @@ pub struct Client<'a> {
     pending_switch: Option<i64>,
     expanded: bool,
     page: usize,
+    license: Option<&'static about::License>,
     add: bool,
     kind: intake::Kind,
     paste: bool,
@@ -103,6 +105,7 @@ impl<'a> Client<'a> {
             query: String::new(),
             latency: Latency::default(),
             page: 0,
+            license: None,
             add: false,
             kind: Default::default(),
             paste: false,
@@ -345,6 +348,9 @@ impl<'a> Client<'a> {
                         ),
                 );
                 self.navigation(ui, nav);
+                if self.page != 4 {
+                    self.license = None;
+                }
                 let mut body = area;
                 body.min.x = nav.right();
                 if self.page == 0 {
@@ -368,14 +374,7 @@ impl<'a> Client<'a> {
                     1 => self.settings(&mut content),
                     2 => self.statistics(&mut content),
                     3 => self.logs(&mut content),
-                    4 => {
-                        content.label(concat!("HappRS ", env!("CARGO_PKG_VERSION")));
-                        content.label(if self.real {
-                            "Локальный каталог • Xray"
-                        } else {
-                            "Локальный каталог"
-                        });
-                    }
+                    4 => self.about(&mut content),
                     _ => {
                         self.page = 0;
                     }
