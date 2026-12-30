@@ -1,4 +1,6 @@
 use super::*;
+mod updates;
+pub(super) use updates::Updates;
 #[cfg(windows)]
 mod check;
 #[cfg(windows)]
@@ -90,6 +92,17 @@ impl Client<'_> {
                                 ui.label(RichText::new(*name).font(semibold(15.)));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.monospace(*version);
+                                    if i == 0 {
+                                        ui.add_space(16.);
+                                        ui.label(
+                                            RichText::new(if self.real {
+                                                "Локальный каталог · Xray"
+                                            } else {
+                                                "Локальный каталог"
+                                            })
+                                            .color(MUTED),
+                                        );
+                                    }
                                     #[cfg(windows)]
                                     if i > 0 {
                                         ui.add_space(16.);
@@ -99,16 +112,9 @@ impl Client<'_> {
                             });
                         });
                 }
-                ui.add_space(3.);
-                ui.label(
-                    RichText::new(if self.real {
-                        "Локальный каталог · Xray"
-                    } else {
-                        "Локальный каталог"
-                    })
-                    .color(MUTED),
-                );
-                ui.add_space(12.);
+                ui.add_space(5.);
+                self.updates.show(ui);
+                ui.add_space(6.);
                 ui.label(RichText::new("Лицензии").font(semibold(18.)));
                 ui.add_space(5.);
                 let count = if ui.available_width() >= 440. { 2 } else { 1 };

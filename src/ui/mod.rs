@@ -51,6 +51,7 @@ pub struct Client<'a> {
     page: usize,
     #[cfg(windows)]
     component_check: about::Check,
+    updates: about::Updates,
     license: Option<&'static about::License>,
     add: bool,
     kind: intake::Kind,
@@ -109,6 +110,7 @@ impl<'a> Client<'a> {
             page: 0,
             #[cfg(windows)]
             component_check: Default::default(),
+            updates: Default::default(),
             license: None,
             add: false,
             kind: Default::default(),
@@ -196,6 +198,7 @@ impl<'a> Client<'a> {
     }
 
     fn tick(&mut self, ctx: &Context) {
+        self.updates.poll(ctx);
         if self.poll_reset(ctx) {
             return;
         }
@@ -303,7 +306,10 @@ impl<'a> Client<'a> {
         if let Some(server) = self.take_switch(close_requested) {
             self.toggle(Some(&server));
         }
-        if self.job.busy() || self.worker.as_ref().is_some_and(SessionWorker::busy) {
+        if self.updates.busy()
+            || self.job.busy()
+            || self.worker.as_ref().is_some_and(SessionWorker::busy)
+        {
             let delay =
                 if !self.job.busy() && matches!(self.session_state.phase(), Phase::Connected(..)) {
                     250
@@ -312,6 +318,7 @@ impl<'a> Client<'a> {
                 };
             ctx.request_repaint_after(std::time::Duration::from_millis(delay));
             if close_requested {
+                self.updates.cancel();
                 self.job.cancel();
                 if let Some(sim) = &mut self.worker {
                     sim.stop(&mut self.session_state);

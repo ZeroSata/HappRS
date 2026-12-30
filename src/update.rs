@@ -1,4 +1,5 @@
-//! P7.2.3a: authenticate release metadata before using its GitHub asset name.
+//! Authenticate release metadata before using its GitHub asset name.
+pub mod github;
 use base64::prelude::*;
 use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;

@@ -170,3 +170,33 @@ fn separate_results_refresh_and_clear_on_exit() {
     frame(&ctx, &mut app, 1., vec![]);
     assert!(matches!(app.component_check, Check::Idle));
 }
+
+#[test]
+fn updates_without_repository_stay_offline() {
+    let mut data = Catalog::default();
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, true, &mut job);
+    app.page = 4;
+    app.expanded = true;
+    let ctx = Context::default();
+    theme::install(&ctx);
+    if option_env!("HAPPRS_GITHUB_REPOSITORY")
+        .unwrap_or("")
+        .is_empty()
+    {
+        frame(&ctx, &mut app, 1., vec![]);
+        let rows = frame(&ctx, &mut app, 1., vec![]);
+        let pos = rows
+            .iter()
+            .find(|(s, r)| s == "Проверить обновления" && r.is_positive())
+            .unwrap()
+            .1
+            .center();
+        assert!(
+            rows.iter()
+                .any(|(s, r)| s.contains("Репозиторий GitHub не задан") && r.is_positive())
+        );
+        click(&ctx, &mut app, pos);
+        assert!(!app.updates.busy());
+    }
+}

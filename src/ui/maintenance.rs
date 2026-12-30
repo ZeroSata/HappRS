@@ -54,6 +54,7 @@ impl Client<'_> {
     fn unavailable(&self, action: Action) -> Option<&'static str> {
         if self.demo
             || self.closing
+            || (self.updates.busy() && matches!(action, Action::Reset(_)))
             || self.job.busy()
             || self.submitting
             || self.add
