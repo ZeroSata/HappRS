@@ -52,6 +52,10 @@ impl Drop for Table {
     }
 }
 impl Network {
+    #[cfg(test)]
+    pub(crate) fn active_tunnel(&self, plan: &Plan) -> bool {
+        self.named.is_some_and(|id| self.ready(id, plan))
+    }
     pub(crate) fn read() -> Result<Self, Error> {
         Self::snapshot(GET_ADAPTERS_ADDRESSES_FLAGS(0))
     }

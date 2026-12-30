@@ -1,4 +1,5 @@
 //! Explicit Hyper-V test. No credentials, response bodies or addresses in output.
+mod recovery;
 use super::*;
 use crate::platform::{proxy::Backend, tun::Network};
 use happrs::{
@@ -161,7 +162,7 @@ fn probe(engine: &Xray, label: &str, direct: bool, request: impl FnOnce() -> boo
     };
     let p = delta(before.proxy, after.proxy);
     let d = delta(before.direct, after.direct);
-    println!("{label}: HTTPS 200+body={ok}, proxy={p:?} direct={d:?}");
+    println!("{label}: response verified={ok}, proxy={p:?} direct={d:?}");
     let (up, down) = if direct { d } else { p };
     ok && up > 0 && down > 0 && (direct || d == (0, 0))
 }
