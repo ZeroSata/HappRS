@@ -42,7 +42,7 @@ fn no_admin() {
     .unwrap()
     .unwrap();
     let denied = matches!(
-        Tunnel::open(&dll, verified_hash(&dll, WINTUN).unwrap(), plan),
+        Tunnel::open(&dll, verified_driver(&dll).unwrap(), plan),
         Err(Error::TunAdmin)
     );
     assert!(denied && restored(&before, &proxy, 5));

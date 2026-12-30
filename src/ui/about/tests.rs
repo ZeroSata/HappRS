@@ -126,3 +126,47 @@ fn settings_opens_about_and_all_licenses_return() {
         assert!(app.license.is_none());
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn separate_results_refresh_and_clear_on_exit() {
+    use crate::xray::integrity::Problem;
+    let mut data = Catalog::default();
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, true, &mut job);
+    app.page = 4;
+    app.expanded = true;
+    let ctx = Context::default();
+    theme::install(&ctx);
+    frame(&ctx, &mut app, 1., vec![]);
+    assert!(!matches!(app.component_check, Check::Idle));
+    app.component_check = Check::Done([Ok(()), Err(Problem::Missing)]);
+    let rows = frame(&ctx, &mut app, 1., vec![]);
+    let rect = |rows: &[(String, Rect)], name: &str| {
+        rows.iter()
+            .find(|(s, r)| s == name && r.is_positive())
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .1
+    };
+    assert!(rect(&rows, "Проверен").intersects(Rect::from_x_y_ranges(
+        0.0..=740.0,
+        rect(&rows, "Xray").y_range()
+    )));
+    assert!(rect(&rows, "Файл не найден").center().y > rect(&rows, "Проверен").center().y);
+    app.component_check = Check::Done([Err(Problem::Mismatch), Err(Problem::Unreadable)]);
+    let rows = frame(&ctx, &mut app, 1., vec![]);
+    assert!(rect(&rows, "SHA-256 не совпадает").left() > rect(&rows, "Xray").right());
+    assert!(rect(&rows, "Ошибка проверки").left() > rect(&rows, "Wintun").right());
+    click(&ctx, &mut app, rect(&rows, "Проверить SHA-256").center());
+    assert!(matches!(app.component_check, Check::Running(_)));
+    let start = std::time::Instant::now();
+    while matches!(app.component_check, Check::Running(_)) {
+        assert!(start.elapsed().as_secs() < 10);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        frame(&ctx, &mut app, 1., vec![]);
+    }
+    assert!(matches!(app.component_check, Check::Done(_)));
+    app.page = 0;
+    frame(&ctx, &mut app, 1., vec![]);
+    assert!(matches!(app.component_check, Check::Idle));
+}

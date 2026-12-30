@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(windows)]
+mod check;
+#[cfg(windows)]
+pub(super) use check::Check;
 
 pub(super) struct License {
     name: &'static str,
@@ -67,7 +71,13 @@ impl Client<'_> {
             .id_salt("about")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.label(RichText::new("Версии этой сборки").font(semibold(18.)));
+                #[cfg(windows)]
+                self.component_check.poll(ui.ctx());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Версии этой сборки").font(semibold(18.)));
+                    #[cfg(windows)]
+                    self.component_check.button(ui);
+                });
                 ui.add_space(5.);
                 for (i, (name, version)) in VERSIONS.iter().enumerate() {
                     Frame::NONE
@@ -80,6 +90,11 @@ impl Client<'_> {
                                 ui.label(RichText::new(*name).font(semibold(15.)));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.monospace(*version);
+                                    #[cfg(windows)]
+                                    if i > 0 {
+                                        ui.add_space(16.);
+                                        self.component_check.status(ui, i - 1);
+                                    }
                                 });
                             });
                         });

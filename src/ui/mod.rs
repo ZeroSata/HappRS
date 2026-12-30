@@ -49,6 +49,8 @@ pub struct Client<'a> {
     pending_switch: Option<i64>,
     expanded: bool,
     page: usize,
+    #[cfg(windows)]
+    component_check: about::Check,
     license: Option<&'static about::License>,
     add: bool,
     kind: intake::Kind,
@@ -105,6 +107,8 @@ impl<'a> Client<'a> {
             query: String::new(),
             latency: Latency::default(),
             page: 0,
+            #[cfg(windows)]
+            component_check: Default::default(),
             license: None,
             add: false,
             kind: Default::default(),
@@ -350,6 +354,8 @@ impl<'a> Client<'a> {
                 self.navigation(ui, nav);
                 if self.page != 4 {
                     self.license = None;
+                    #[cfg(windows)]
+                    self.component_check.leave();
                 }
                 let mut body = area;
                 body.min.x = nav.right();

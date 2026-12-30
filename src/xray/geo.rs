@@ -1,6 +1,8 @@
 //! A route_sets transaction publishes the two content hashes, never a mutable "latest" path.
+use super::integrity::hashed;
 use super::*;
 use happrs::routing::{Kind, Profiles};
+use std::fs::File;
 use std::{collections::BTreeSet, fs, io::Seek, path::PathBuf, process::Command};
 
 const LIMIT: u64 = 256 * 1024 * 1024;
@@ -43,7 +45,7 @@ pub(super) fn open(pair: &Pair) -> Result<Bundle, String> {
 mod dat;
 
 fn check(core: &Path, bundle: &mut Bundle, profiles: &Profiles) -> Result<(), String> {
-    let _image = verified(core).ok_or("Не удалось проверить xray.exe")?;
+    let _image = verified(core).map_err(|_| "Не удалось проверить xray.exe")?;
     for (i, kind, key, prefix) in [
         (0, Kind::GeoIp, "ip", "geoip"),
         (1, Kind::GeoSite, "domain", "geosite"),

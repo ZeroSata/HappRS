@@ -1,5 +1,6 @@
 // Windows adapter for the real core.
 pub(crate) mod geo;
+pub(crate) mod integrity;
 use crate::platform::{self, proxy::Lease, wininet};
 use happrs::engine::traffic::{Bytes, Counters};
 use happrs::{
@@ -7,49 +8,16 @@ use happrs::{
     session::{Attempt, Ports},
     storage,
 };
+use integrity::{verified, verified_driver};
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use std::{
-    fs::File,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    os::windows::fs::OpenOptionsExt,
     path::Path,
     process::Stdio,
     time::{Duration, Instant},
 };
-use windows::Security::Cryptography::{Core::HashAlgorithmProvider, CryptographicBuffer};
 
-const SHA256: &str = "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb";
-const WINTUN: &str = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce";
-fn verified(file: &Path) -> Option<File> {
-    verified_hash(file, SHA256)
-}
-fn verified_hash(file: &Path, expected: &str) -> Option<File> {
-    let (image, digest) = hashed(file, u64::MAX)?;
-    digest.eq_ignore_ascii_case(expected).then_some(image)
-}
-fn hashed(file: &Path, limit: u64) -> Option<(File, String)> {
-    // FILE_SHARE_READ denies replacement/writes through process creation.
-    let mut image = File::options().read(true).share_mode(1).open(file).ok()?;
-    if !(1..=limit).contains(&image.metadata().ok()?.len()) {
-        return None;
-    }
-    let hash = HashAlgorithmProvider::OpenAlgorithm(&"SHA256".into())
-        .ok()?
-        .CreateHash()
-        .ok()?;
-    let mut buf = vec![0; 128 * 1024];
-    loop {
-        let n = image.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        hash.Append(&CryptographicBuffer::CreateFromByteArray(&buf[..n]).ok()?)
-            .ok()?;
-    }
-    let digest = CryptographicBuffer::EncodeToHexString(&hash.GetValueAndReset().ok()?).ok()?;
-    Some((image, String::from_utf16(&digest).ok()?))
-}
 struct Core {
     _assets: Option<geo::Bundle>,
     child: Box<dyn ChildWrapper>,
@@ -68,7 +36,7 @@ impl Core {
         tun: Option<&happrs::engine::tun::Plan>,
         assets: Option<geo::Bundle>,
     ) -> Result<Self, Error> {
-        let _verified = verified(path).ok_or(Error::Integrity)?;
+        let _verified = verified(path).map_err(|_| Error::Integrity)?;
         let ports = config.attempt().ports;
         for addr in [ports.socks, ports.http] {
             let _probe = TcpListener::bind(addr).map_err(|_| Error::Occupied)?;
@@ -260,7 +228,7 @@ impl Engine for Xray {
             .with_file_name("xray.exe");
         if let Some(plan) = self.options.plan()? {
             let dll = path.with_file_name("wintun.dll");
-            let file = verified_hash(&dll, WINTUN).ok_or(Error::TunDriver)?;
+            let file = verified_driver(&dll).map_err(|_| Error::TunDriver)?;
             self.tunnel = Some(platform::tun::Tunnel::open(&dll, file, plan)?);
         }
         self.core = Some(Core::start(
@@ -350,7 +318,7 @@ mod tests {
     use happrs::session::{Effect, Session};
     #[test]
     fn rejects_wrong_binary() {
-        assert!(verified(&std::env::current_exe().unwrap()).is_none());
+        assert!(verified(&std::env::current_exe().unwrap()).is_err());
     }
     #[test]
     fn stats_keep_directions_and_missing_tags_separate() {
@@ -447,7 +415,7 @@ mod lab {
         let open = || {
             Tunnel::open(
                 &dll,
-                verified_hash(&dll, WINTUN).unwrap(),
+                verified_driver(&dll).unwrap(),
                 options.plan().unwrap().unwrap(),
             )
         };
