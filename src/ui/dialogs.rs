@@ -108,6 +108,7 @@ impl Client<'_> {
         self.submitting = false;
         zeroize::Zeroize::zeroize(&mut self.input);
         self.name.clear();
+        self.refill = None;
         self.form_error.clear();
         self.reveal = false;
     }
@@ -136,13 +137,35 @@ impl Client<'_> {
                         ui.add_enabled_ui(!self.submitting, |ui| {
                             ui.label("Тип");
                             self.input_mode(ui);
-                            ui.label("Название группы (необязательно)");
-                            ui.add(
-                                TextEdit::singleline(&mut self.name)
-                                    .desired_width(f32::INFINITY)
-                                    .char_limit(100)
-                                    .margin(Margin::symmetric(10, 8)),
-                            );
+                            if self.remote {
+                                self.refill = None
+                            }
+                            for g in self
+                                .data
+                                .groups
+                                .iter()
+                                .filter(|g| !self.remote && !g.remote && g.nodes.is_empty())
+                            {
+                                let mut checked = self.refill == Some(g.id);
+                                if ui
+                                    .checkbox(
+                                        &mut checked,
+                                        format!("Заполнить «{}» №{} с её профилями", g.name, g.id),
+                                    )
+                                    .changed()
+                                {
+                                    self.refill = checked.then_some(g.id);
+                                }
+                            }
+                            if self.refill.is_none() {
+                                ui.label("Название группы (необязательно)");
+                                ui.add(
+                                    TextEdit::singleline(&mut self.name)
+                                        .desired_width(f32::INFINITY)
+                                        .char_limit(100)
+                                        .margin(Margin::symmetric(10, 8)),
+                                );
+                            }
                             ui.horizontal(|ui| {
                                 ui.label(if self.remote {
                                     "URL подписки HTTPS"
@@ -274,11 +297,20 @@ impl Client<'_> {
                                     }
                                 }
                             }
-                            match self.job.start(Request::Add {
-                                name: self.name.clone(),
-                                input: self.input.clone(),
-                                remote: self.remote,
-                            }) {
+                            let request = if let Some(source) = self.refill.filter(|_| !self.remote)
+                            {
+                                Request::Refill {
+                                    source,
+                                    input: self.input.clone(),
+                                }
+                            } else {
+                                Request::Add {
+                                    name: self.name.clone(),
+                                    input: self.input.clone(),
+                                    remote: self.remote,
+                                }
+                            };
+                            match self.job.start(request) {
                                 Ok(()) => self.submitting = true,
                                 Err(e) => self.form_error = e,
                             }
@@ -328,7 +360,21 @@ impl Client<'_> {
                     ui.weak("При обновлении поставщик может вернуть сервер и исходное имя.");
                 }
                 if deleting && !node {
-                    ui.label("Будут удалены все серверы группы и её сохранённые конфигурации.");
+                    ui.label("Удаление группы сотрёт все её серверы и профили маршрутизации.");
+                    if !edit.remote
+                        && !self.demo
+                        && ui
+                            .add_enabled(
+                                !self.job.busy(),
+                                Button::new("Очистить серверы и сохранить профили"),
+                            )
+                            .clicked()
+                    {
+                        match self.job.edit(self.demo, edit.target, Change::ClearLocal) {
+                            Ok(()) => self.submitting = true,
+                            Err(e) => self.form_error = e,
+                        }
+                    }
                 }
                 if !self.form_error.is_empty() {
                     ui.colored_label(Color32::LIGHT_RED, &self.form_error);

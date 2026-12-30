@@ -227,11 +227,17 @@ impl Engine for Xray {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(|_| Error::Profile)?;
+        let db = db.unchecked_transaction().map_err(|_| Error::Profile)?;
         let input = storage::server_profile(&db, attempt.server, |blob| {
             platform::protect(blob, false).ok()
         })
         .ok_or(Error::Profile)?;
-        let config = ValidatedConfig::parse(attempt, &input).map_err(Error::Config)?;
+        let profile = happrs::routing::for_node(&db, attempt.server, platform::protect)
+            .map_err(|_| Error::Routing)?;
+        db.commit().map_err(|_| Error::Profile)?;
+        let config = ValidatedConfig::parse(attempt, &input)
+            .map_err(Error::Config)?
+            .with_routing(profile);
         let path = std::env::current_exe()
             .map_err(|_| Error::Spawn)?
             .with_file_name("xray.exe");

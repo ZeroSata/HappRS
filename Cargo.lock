@@ -1083,6 +1083,7 @@ dependencies = [
  "resvg",
  "rqrr",
  "rusqlite",
+ "serde",
  "serde_json",
  "tokio",
  "tray-icon",

@@ -8,6 +8,7 @@ pub struct Target {
     pub revision: i64,
 }
 pub enum Change {
+    ClearLocal,
     Rename(String),
     Delete,
 }
@@ -33,6 +34,23 @@ pub fn apply(
         return Err(STALE.into());
     }
     match change {
+        Change::ClearLocal => {
+            if t.node.is_some()
+                || tx
+                    .execute(
+                        "UPDATE sources SET provider=NULL WHERE id=? AND remote=0",
+                        [t.source],
+                    )
+                    .map_err(|_| DB)?
+                    != 1
+            {
+                return Err(STALE.into());
+            }
+            tx.execute("DELETE FROM nodes WHERE source=?", [t.source])
+                .map_err(|_| DB)?;
+            tx.execute("DELETE FROM secrets WHERE source=?", [t.source])
+                .map_err(|_| DB)?;
+        }
         Change::Rename(name) => {
             let title = name.trim();
             if title.is_empty()
@@ -123,6 +141,7 @@ pub fn apply(
                 for sql in [
                     "DELETE FROM nodes WHERE source=?",
                     "DELETE FROM secrets WHERE source=?",
+                    "DELETE FROM route_sets WHERE source=?",
                     "DELETE FROM sources WHERE id=?",
                 ] {
                     tx.execute(sql, [t.source]).map_err(|_| DB)?;

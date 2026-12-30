@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct Options {
+    routes: super::routes::Panel,
     pub tun: happrs::engine::tun::Options,
     #[cfg(windows)]
     tray: Option<desktop::Tray>,
@@ -321,6 +322,9 @@ impl Client<'_> {
         if !self.options.status.is_empty() {
             ui.label(&self.options.status);
         }
+        ui.separator();
+        ui.heading("Маршрутизация");
+        self.options.routes.show(ui, self.data);
     }
 }
 #[cfg(windows)]

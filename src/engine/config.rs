@@ -28,6 +28,53 @@ pub struct ValidatedConfig {
     // Only the owning adapter may read the validated link. The simulation
     // deliberately never forwards it to the child.
     _uri: Zeroizing<String>,
+    routing: Option<crate::routing::Profile>,
+}
+
+fn configure_routes(
+    c: &mut serde_json::Value,
+    p: &crate::routing::Profile,
+) -> Result<(), ConfigError> {
+    use crate::routing::{Action, Kind};
+    use serde_json::json;
+    let out = c["outbounds"].as_array_mut().unwrap();
+    let uses = |a| p.fallback == a || p.rules.iter().any(|r| r.action == a);
+    if uses(Action::Direct) && !out.iter().any(|o| o["tag"] == "direct") {
+        out.push(json!({"tag":"direct","protocol":"freedom"}));
+    }
+    if uses(Action::Block) {
+        out.push(json!({"tag":"block","protocol":"blackhole"}));
+    }
+    let inputs = c["inbounds"].as_array_mut().unwrap();
+    if p.rules.iter().any(|r| r.kind == Kind::Domain)
+        && let Some(tun) = inputs.iter_mut().find(|i| i["tag"] == "tun")
+    {
+        tun["sniffing"] =
+            json!({"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true});
+    }
+    let tags: Vec<_> = inputs.iter().map(|i| i["tag"].clone()).collect();
+    // Keep TUN DNS first and apply legacy Direct exceptions before the fallback.
+    let mut rules = c["routing"]["rules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let split = rules
+        .iter()
+        .position(|r| r["outboundTag"] == "direct")
+        .unwrap_or(rules.len());
+    let exceptions = rules.split_off(split);
+    for r in &p.rules {
+        let (key, value) = r.matcher().ok_or(ConfigError::Invalid)?;
+        let mut rule = json!({"inboundTag":tags,(key):[value],"outboundTag":r.action});
+        if r.kind == Kind::Process {
+            rule["inboundTag"] = json!(["tun"]);
+        }
+        rules.push(rule);
+    }
+    rules.extend(exceptions);
+    rules.push(json!({"inboundTag":tags,"outboundTag":p.fallback}));
+    c["routing"] = json!({"domainStrategy":"AsIs","rules":rules});
+    Ok(())
 }
 
 fn dns(name: &str) -> bool {
@@ -70,7 +117,11 @@ impl ValidatedConfig {
         let check = Self::check_options(&url);
         let uri = Zeroizing::new(String::from(url));
         check?;
-        Ok(Self { attempt, _uri: uri })
+        Ok(Self {
+            attempt,
+            _uri: uri,
+            routing: None,
+        })
     }
 
     fn check_options(url: &url::Url) -> Result<(), ConfigError> {
@@ -118,6 +169,10 @@ impl ValidatedConfig {
             }
         }
         Ok(())
+    }
+    pub fn with_routing(mut self, profile: Option<crate::routing::Profile>) -> Self {
+        self.routing = profile;
+        self
     }
     /// Construct a fresh allowlisted configuration. Never forward provider JSON.
     pub fn xray_json(&self) -> Result<Zeroizing<Vec<u8>>, ConfigError> {
@@ -178,6 +233,9 @@ impl ValidatedConfig {
         if let Some(plan) = tun {
             plan.configure(&mut config);
         }
+        if let Some(profile) = &self.routing {
+            configure_routes(&mut config, profile)?;
+        }
         serde_json::to_vec(&config)
             .map(Zeroizing::new)
             .map_err(|_| ConfigError::Invalid)
@@ -202,6 +260,102 @@ mod tests {
             unreachable!()
         };
         a
+    }
+    fn routed() -> ValidatedConfig {
+        use crate::routing::{Action, Kind, Profile, Rule};
+        ValidatedConfig::parse(attempt(), SAMPLE)
+            .unwrap()
+            .with_routing(Some(Profile {
+                name: "PRIVATE".into(),
+                fallback: Action::Direct,
+                rules: vec![
+                    Rule {
+                        kind: Kind::Domain,
+                        value: "Example.org".into(),
+                        action: Action::Block,
+                    },
+                    Rule {
+                        kind: Kind::Ip,
+                        value: "192.0.2.0/24".into(),
+                        action: Action::Proxy,
+                    },
+                    Rule {
+                        kind: Kind::Process,
+                        value: "app.exe".into(),
+                        action: Action::Direct,
+                    },
+                ],
+            }))
+    }
+    fn test_tun() -> crate::engine::tun::Plan {
+        crate::engine::tun::Options {
+            enabled: true,
+            exclude: "192.0.2.0/24".into(),
+            ..Default::default()
+        }
+        .plan()
+        .unwrap()
+        .unwrap()
+    }
+    #[test]
+    fn routing_keeps_dns_and_user_priority() {
+        let config = routed();
+        for tun in [None, Some(test_tun())] {
+            let bytes = config.for_session(12001, tun.as_ref()).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
+            let c: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let rules = c["routing"]["rules"].as_array().unwrap();
+            let tags: Vec<_> = rules
+                .iter()
+                .map(|r| r["outboundTag"].as_str().unwrap())
+                .collect();
+            let start = if tun.is_some() {
+                assert_eq!(
+                    tags,
+                    [
+                        "tun-dns", "proxy", "block", "proxy", "direct", "direct", "direct"
+                    ]
+                );
+                assert_eq!(c["inbounds"][2]["sniffing"]["routeOnly"], true);
+                2
+            } else {
+                assert_eq!(tags, ["block", "proxy", "direct", "direct"]);
+                0
+            };
+            assert_eq!(rules[start]["domain"][0], "domain:example.org");
+            assert_eq!(rules[start + 1]["ip"][0], "192.0.2.0/24");
+            assert_eq!(rules[start + 2]["process"][0], "app");
+            assert_eq!(rules[start + 2]["inboundTag"][0], "tun");
+            for tag in tags {
+                assert_eq!(
+                    c["outbounds"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|o| o["tag"] == tag)
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+    #[test]
+    #[ignore = "requires verified local Xray executable, syntax check only"]
+    fn routing_xray_syntax() {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        for tun in [None, Some(test_tun())] {
+            let bytes = routed().for_session(12001, tun.as_ref()).unwrap();
+            let mut child = Command::new(std::env::var_os("HAPPRS_TEST_XRAY").unwrap())
+                .args(["run", "-test", "-config", "stdin:", "-format", "json"])
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(&bytes).unwrap();
+            assert!(child.wait().unwrap().success());
+        }
     }
     #[test]
     fn only_validated_link_without_label_is_retained() {

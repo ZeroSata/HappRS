@@ -200,6 +200,23 @@ fn encrypted_provider_labels_and_links() {
     assert_eq!(group.name, marker);
     assert_eq!(group.nodes[0].name, marker);
     assert_eq!(group.details.notice.as_deref(), Some(marker));
+    use happrs::routing::{Action, Editor, Profile, for_node};
+    let mut editor = Editor::open(&db, group.id, protect).unwrap();
+    editor.profiles.items.push(Profile {
+        name: marker.into(),
+        rules: vec![],
+        fallback: Action::Block,
+    });
+    editor.profiles.active = Some(0);
+    editor.save(&mut db, protect).unwrap();
+    let cipher: Vec<u8> = db
+        .query_row("SELECT payload FROM route_sets", [], |row| row.get(0))
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&cipher).contains(marker));
+    let tx = db.transaction().unwrap();
+    let profile = for_node(&tx, group.nodes[0].id, protect).unwrap().unwrap();
+    assert_eq!(profile.name, marker);
+    assert!(profile.fallback == Action::Block);
     assert!(
         group
             .details

@@ -25,7 +25,7 @@ pub fn load_with(
  INSERT INTO nodes VALUES(11,1,'Хельсинки','Демонстрация',1),(12,1,'Стокгольм (центр)','Демонстрация',2),(21,2,'Хельсинки','Демонстрация',1),(22,2,'Амстердам • очень длинное название для проверки масштаба','Демонстрация',2);")?;
             }
         }
-        1..=4 => (),
+        1..=5 => (),
         _ => return Err(rusqlite::Error::InvalidQuery),
     }
     if version < 2 {
@@ -90,6 +90,15 @@ PRAGMA user_version=2;",
         tx.execute_batch(
             "ALTER TABLE sources ADD COLUMN provider BLOB;
             PRAGMA user_version=4;",
+        )?;
+    }
+    if version < 5 {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS route_sets(
+                source INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+                revision INTEGER NOT NULL, payload BLOB NOT NULL
+            );
+            PRAGMA user_version=5;",
         )?;
     }
     if demo {
@@ -286,7 +295,7 @@ mod tests {
     fn empty_and_future_schema() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         assert!(load(&mut db, false)?.groups.is_empty());
-        db.execute_batch("PRAGMA user_version=5;")?;
+        db.execute_batch("PRAGMA user_version=6;")?;
         assert!(load(&mut db, false).is_err());
         Ok(())
     }

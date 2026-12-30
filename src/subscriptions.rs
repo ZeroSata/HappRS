@@ -75,6 +75,10 @@ pub enum Request {
         remote: bool,
     },
     Refresh(i64),
+    Refill {
+        source: i64,
+        input: String,
+    },
 }
 type Result<T> = std::result::Result<T, String>;
 const DB: &str = "Ошибка базы каталога";
@@ -118,6 +122,18 @@ pub fn update_checked(
             } else {
                 (name, String::new(), Some(input))
             }
+        }
+        Request::Refill { source, input } => {
+            let revision = db
+                .query_row(
+                    "SELECT revision FROM sources WHERE id=? AND remote=0
+                AND NOT EXISTS(SELECT 1 FROM nodes WHERE source=sources.id)",
+                    [source],
+                    |row| row.get(0),
+                )
+                .map_err(|_| "Выберите пустую локальную группу")?;
+            refresh = Some((source, revision));
+            (String::new(), String::new(), Some(input))
         }
         Request::Refresh(id) => {
             let (revision, blob, legacy): (i64, Vec<u8>, bool) = db

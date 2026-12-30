@@ -8,6 +8,7 @@ mod navigation;
 mod panel;
 #[cfg(feature = "vm-renderer")]
 mod probe;
+mod routes;
 mod settings;
 mod statistics;
 #[cfg(test)]
@@ -63,6 +64,7 @@ pub struct Client<'a> {
     remote: bool,
     name: String,
     input: String,
+    refill: Option<i64>,
     message: String,
 }
 
@@ -116,6 +118,7 @@ impl<'a> Client<'a> {
             remote: true,
             name: String::new(),
             input: String::new(),
+            refill: None,
             message: String::new(),
         }
     }

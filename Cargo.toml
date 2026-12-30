@@ -8,6 +8,7 @@ portable = ["vm-renderer", "windows/Win32_UI_WindowsAndMessaging"]
 vm-renderer = ["eframe/wgpu_no_default_features", "dep:wgpu"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zeroize = "1.9.2"
 wgpu = { version = "30.0.2", optional = true, default-features = false, features = ["dx12", "std", "wgsl"] }

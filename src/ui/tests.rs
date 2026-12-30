@@ -662,6 +662,13 @@ fn p5_link_confirmation_and_settings() {
             .iter()
             .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Подписки"))
     );
+    let tall = |app: &mut Client| draw_frame(&ctx, app, vec2(740., 960.), 1.);
+    tall(&mut app);
+    assert!(
+        tall(&mut app)
+            .iter()
+            .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Маршрутизация"))
+    );
     tx.send(zeroize::Zeroizing::new("happ://show".to_owned()))
         .unwrap();
     frame(&mut app);
