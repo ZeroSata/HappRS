@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery, [switch]$RoutingCheck, [switch]$GeoCheck)
+param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery, [switch]$RoutingCheck, [switch]$GeoCheck, [switch]$LiveGeo)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location "$PSScriptRoot\..\.."
@@ -9,6 +9,10 @@ try {
     if ($LASTEXITCODE -or $head -notmatch '^[a-f0-9]{7,40}$') { throw 'Missing commit' }
     $dirty = git status --porcelain -- src tests Cargo.toml Cargo.lock build.rs assets
     if ($LASTEXITCODE -or $dirty) { throw 'Uncommitted Rust sources' }
+    if ($LiveGeo) {
+        if ($RoutingCheck -or $GeoCheck) { throw 'Use -LiveGeo alone' }
+        $RoutingCheck = $true
+    }
     if ($RoutingCheck) {
         if ($TunRecovery -or $LiveTun -or $TunCheck) { throw 'Use -RoutingCheck alone' }
         $TunCheck = $true
@@ -18,6 +22,7 @@ try {
     if ($TunCheck -and ($Portable -or $Graphical)) { throw 'Use -TunCheck alone' }
     $prefix = if ($TunRecovery) { 'P62' } elseif ($LiveTun) { 'P61' } elseif ($TunCheck) { 'P60' } elseif ($Portable) { 'P50' } else { 'P34' }
     if ($RoutingCheck) { $prefix = 'P63' }
+    if ($LiveGeo) { $prefix = 'P65' }
     if ($GeoCheck) {
         if ($Graphical -or $Portable -or $TunCheck) { throw 'Use -GeoCheck alone' }
         $prefix = 'P64'
@@ -28,7 +33,7 @@ try {
     if ((Get-FileHash $archive).Hash -ne '911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d') { throw 'Unexpected Xray archive' }
     tar -xf $archive -C $dest xray.exe LICENSE wintun.dll LICENSE-Wintun
     if ($LASTEXITCODE) { throw 'Archive extraction failed' }
-    if ($GeoCheck) {
+    if ($GeoCheck -or $LiveGeo) {
         tar -xf $archive -C $dest geoip.dat geosite.dat
         if ($LASTEXITCODE) { throw 'Missing DAT files' }
     }
@@ -63,11 +68,11 @@ try {
     $appHash = (Get-FileHash "$dest\happrs.exe").Hash
     $testHash = (Get-FileHash "$dest\p34-tests.exe").Hash
     $source = Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P34Guest.cs"
-    if ($GeoCheck) {
-        $source = $source.Replace('@IP@',(Get-FileHash "$dest\geoip.dat").Hash).Replace('@SITE@',(Get-FileHash "$dest\geosite.dat").Hash)
-    }
     if ($TunCheck) {
         $source = (Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P60Guest.cs").Replace('@DLL@',(Get-FileHash "$dest\wintun.dll").Hash)
+    }
+    if ($GeoCheck -or $LiveGeo) {
+        $source = $source.Replace('@IP@',(Get-FileHash "$dest\geoip.dat").Hash).Replace('@SITE@',(Get-FileHash "$dest\geosite.dat").Hash)
     }
     if ($TunRecovery) {
         $source = (Get-Content -Raw -Encoding UTF8 "$PSScriptRoot\P62Guest.cs").Replace('@DLL@',(Get-FileHash "$dest\wintun.dll").Hash)
@@ -77,6 +82,7 @@ try {
     $launcherOptions = @()
     if ($LiveTun) { $launcherOptions = @('/define:LIVE_TUN') }
     if ($RoutingCheck) { $launcherOptions = @('/define:ROUTING_CHECK') }
+    if ($LiveGeo) { $launcherOptions = @('/define:LIVE_GEO') }
     if ($GeoCheck) { $launcherOptions = @('/target:winexe','/define:GUI,GEO') }
     if ($Graphical) { $launcherOptions = @('/target:winexe','/define:GUI') }
     if ($Portable) { $launcherOptions = @('/target:winexe','/define:GUI,PORTABLE') }

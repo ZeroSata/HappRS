@@ -25,9 +25,11 @@ class P60Guest {
             var elevated = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName) {
                 UseShellExecute = true, Verb = "runas"
             });
-#if ROUTING_CHECK
+#if ROUTING_CHECK || LIVE_GEO
             elevated.WaitForExit();
             if (elevated.ExitCode != 0) return elevated.ExitCode;
+#endif
+#if ROUTING_CHECK
             var gui = new ProcessStartInfo(Verify("happrs.exe","@APP@"), "--wgpu") {
                 UseShellExecute = false, WorkingDirectory = Root
             };
@@ -40,8 +42,14 @@ class P60Guest {
         Verify("xray.exe","@CORE@");
         Verify("wintun.dll","@DLL@");
         var check = new ProcessStartInfo(Verify("p34-tests.exe","@TEST@"),
-#if ROUTING_CHECK
+#if ROUTING_CHECK || LIVE_GEO
+#if LIVE_GEO
+            "--ignored --exact xray::live::routes::categories::p65_guest --nocapture");
+        Verify("geoip.dat","@IP@");
+        Verify("geosite.dat","@SITE@");
+#else
             "--ignored --exact xray::live::routes::p63_guest --nocapture");
+#endif
         if (Process.GetProcessesByName("happrs").Length != 0 ||
             Process.GetProcessesByName("xray").Length != 0) return 2;
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -65,7 +73,7 @@ class P60Guest {
         using (var test = Process.Start(check)) {
             test.WaitForExit();
             Console.WriteLine("Guest check exit code: " + test.ExitCode);
-#if ROUTING_CHECK
+#if ROUTING_CHECK || LIVE_GEO
             if (test.ExitCode == 0) System.Threading.Thread.Sleep(12000);
             else Console.ReadLine();
 #else

@@ -1,4 +1,5 @@
-//! P63 runs against a private snapshot. The GUI receives synthetic data only.
+//! P63 and P65 use private snapshots. The GUI receives synthetic data only.
+mod categories;
 use super::*;
 use happrs::routing::{self, Action, Editor, Kind, Profile, Profiles, Rule};
 use rusqlite::{Connection, OpenFlags};
@@ -39,6 +40,16 @@ fn editor_check() {
 }
 
 fn request(tun: bool, ip: IpAddr, blocked: bool) -> bool {
+    https(
+        tun,
+        Some(ip),
+        "https://example.com/",
+        "Example Domain",
+        blocked,
+    )
+}
+
+fn https(tun: bool, example: Option<IpAddr>, url: &str, marker: &str, blocked: bool) -> bool {
     let mut cmd = system("curl.exe");
     cmd.args([
         "-q",
@@ -49,17 +60,15 @@ fn request(tun: bool, ip: IpAddr, blocked: bool) -> bool {
         "16384",
     ]);
     if tun {
-        cmd.args([
-            "--noproxy",
-            "*",
-            "--resolve",
-            &format!("example.com:443:{ip}"),
-        ]);
+        cmd.args(["--noproxy", "*"]);
+        if let Some(ip) = example {
+            cmd.args(["--resolve", &format!("example.com:443:{ip}")]);
+        }
     } else {
         cmd.args(["--proxy", "http://127.0.0.1:10809", "--noproxy", ""]);
     }
     let out = cmd
-        .args(["--write-out", "\n%{http_code}", "https://example.com/"])
+        .args(["--write-out", "\n%{http_code}", url])
         .output()
         .unwrap();
     let body = String::from_utf8_lossy(&out.stdout);
@@ -67,13 +76,11 @@ fn request(tun: bool, ip: IpAddr, blocked: bool) -> bool {
         println!("Block: curl exit {:?}", out.status.code());
         matches!(out.status.code(), Some(35 | 52 | 56)) && body.trim() == "000"
     } else {
-        out.status.success() && body.ends_with("200") && body.contains("Example Domain")
+        out.status.success() && body.ends_with("200") && body.contains(marker)
     }
 }
 
-#[test]
-#[ignore = "HappRS-P3 only, live 8bit routing and guest WinINet/TUN"]
-fn p63_guest() {
+fn snapshot() -> (Connection, i64, i64) {
     super::super::lab::require_guest();
     let path = platform::database(false).unwrap();
     assert!(!path.exists());
@@ -134,6 +141,13 @@ fn p63_guest() {
     } else {
         (source, id)
     };
+    (db, source, id)
+}
+
+#[test]
+#[ignore = "HappRS-P3 only, live 8bit routing and guest WinINet/TUN"]
+fn p63_guest() {
+    let (mut db, source, id) = snapshot();
     editor_check();
     let net = Network::read().unwrap();
     let proxy = wininet::Windows.read().unwrap();
