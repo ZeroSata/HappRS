@@ -133,12 +133,24 @@ fn ipv4_only() {
     assert!(restored(&before, &proxy, 60));
     let mut engine = start_tunnel(id, format!("{},1.1.1.0/24", subnet(ip)));
     let bypass = probe(&engine, "IPv4 /24", true, || app(ip.into()));
-    let udp = probe(&engine, "DNS UDP/53", false, || dns(false).unwrap_or(false));
-    let tcp = probe(&engine, "DNS TCP/53", false, || dns(true).unwrap_or(false));
+    let query = |tcp| {
+        dns(tcp).unwrap_or_else(|e| {
+            println!("DNS I/O: {:?}, OS {:?}", e.kind(), e.raw_os_error());
+            false
+        })
+    };
+    let udp = probe(&engine, "DNS UDP/53", false, || query(false));
+    let tcp = probe(&engine, "DNS TCP/53", false, || query(true));
+    let system_lookup = probe(&engine, "Windows resolver", false, || {
+        system(r"WindowsPowerShell\v1.0\powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "if (!(Resolve-DnsName example.org -Type A -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop | Where-Object Type -eq A)) { exit 1 }"])
+            .output().is_ok_and(|o|o.status.success())
+    });
     engine.stop().unwrap();
     assert!(restored(&before, &proxy, 60));
     println!("IPv4 control={control} subnet={bypass} DNS UDP={udp} TCP={tcp}");
-    assert!(control && bypass && udp && tcp);
+    assert!(control && bypass && udp && tcp && system_lookup);
 }
 
 fn core_pid(parent: u32) -> Option<u32> {

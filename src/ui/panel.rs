@@ -191,7 +191,9 @@ impl Client<'_> {
             Phase::Starting(_) => ("ЗАПУСК", Color32::LIGHT_BLUE),
             Phase::ApplyingProxy(_) => ("ПОДКЛЮЧЕНИЕ", Color32::LIGHT_BLUE),
             Phase::Connected(_, _) => (
-                if self.real {
+                if self.real && self.options.tun.enabled {
+                    "TUN ВКЛЮЧЁН"
+                } else if self.real {
                     "ПРОКСИ ВКЛЮЧЁН"
                 } else {
                     "ПОДКЛЮЧЕНО"

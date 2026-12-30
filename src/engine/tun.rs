@@ -117,14 +117,21 @@ impl Plan {
                 "autoSystemWfpBlockLeak":["dns"]
             }
         }));
-        if self.exclude.is_empty() && self.processes.is_empty() {
-            return;
+        // Keep the application's UDP interface, but use framed DNS over TCP
+        // through VLESS. The DNS rule forwards the original question unchanged.
+        let outbounds = c["outbounds"].as_array_mut().unwrap();
+        outbounds.push(json!({
+            "protocol":"dns", "tag":"tun-dns",
+            "settings":{"rewriteNetwork":"tcp","rules":[{"action":"direct"}]},
+            "streamSettings":{"sockopt":{"dialerProxy":"proxy"}}
+        }));
+        let mut rules = vec![
+            json!({"inboundTag":["tun"],"network":"udp","port":"53","ip":[self.dns.to_string()],"outboundTag":"tun-dns"}),
+            json!({"inboundTag":["tun"],"port":"53,853","outboundTag":"proxy"}),
+        ];
+        if !self.exclude.is_empty() || !self.processes.is_empty() {
+            outbounds.push(json!({"protocol":"freedom","tag":"direct"}));
         }
-        c["outbounds"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"protocol":"freedom","tag":"direct"}));
-        let mut rules = vec![json!({"inboundTag":["tun"],"port":"53,853","outboundTag":"proxy"})];
         for (field, values) in [("ip", &self.exclude), ("process", &self.processes)] {
             if !values.is_empty() {
                 rules.push(json!({"inboundTag":["tun"],(field):values,"outboundTag":"direct"}))
@@ -178,9 +185,29 @@ mod tests {
             "8000::/1"
         );
         let rules = c["routing"]["rules"].as_array().unwrap();
-        assert_eq!(rules[0]["outboundTag"], "proxy");
-        assert_eq!(rules[1]["ip"][1], "fd00::/8");
-        assert_eq!(rules[2]["process"][0], "app");
+        assert_eq!(rules[0]["outboundTag"], "tun-dns");
+        assert_eq!(rules[1]["outboundTag"], "proxy");
+        assert_eq!(rules[2]["ip"][1], "fd00::/8");
+        assert_eq!(rules[3]["process"][0], "app");
         assert!(rules.iter().all(|r| r["inboundTag"] == json!(["tun"])));
+    }
+    #[test]
+    fn udp_dns_uses_the_configured_resolver_via_proxy_without_bypass_rules() {
+        let o = Options {
+            enabled: true,
+            dual: true,
+            dns: "2606:4700:4700::1111".into(),
+            ..Default::default()
+        };
+        let mut c = json!({"inbounds":[],"outbounds":[{"tag":"proxy"}]});
+        o.plan().unwrap().unwrap().configure(&mut c);
+        assert_eq!(c["outbounds"].as_array().unwrap().len(), 2);
+        let dns = &c["outbounds"][1];
+        assert_eq!(dns["settings"]["rewriteNetwork"], "tcp");
+        assert_eq!(dns["streamSettings"]["sockopt"]["dialerProxy"], "proxy");
+        let rule = &c["routing"]["rules"][0];
+        assert_eq!(rule["network"], "udp");
+        assert_eq!(rule["ip"][0], o.dns);
+        assert_eq!(rule["port"], "53");
     }
 }
