@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery)
+param([switch]$Graphical, [switch]$Portable, [switch]$TunCheck, [switch]$LiveTun, [switch]$TunRecovery, [switch]$RoutingCheck)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Push-Location "$PSScriptRoot\..\.."
@@ -9,10 +9,15 @@ try {
     if ($LASTEXITCODE -or $head -notmatch '^[a-f0-9]{7,40}$') { throw 'Missing commit' }
     $dirty = git status --porcelain -- src tests Cargo.toml Cargo.lock build.rs assets
     if ($LASTEXITCODE -or $dirty) { throw 'Uncommitted Rust sources' }
+    if ($RoutingCheck) {
+        if ($TunRecovery -or $LiveTun -or $TunCheck) { throw 'Use -RoutingCheck alone' }
+        $TunCheck = $true
+    }
     if ($TunRecovery -and $LiveTun) { throw 'Use -TunRecovery alone' }
     if ($LiveTun -or $TunRecovery) { $TunCheck = $true }
     if ($TunCheck -and ($Portable -or $Graphical)) { throw 'Use -TunCheck alone' }
     $prefix = if ($TunRecovery) { 'P62' } elseif ($LiveTun) { 'P61' } elseif ($TunCheck) { 'P60' } elseif ($Portable) { 'P50' } else { 'P34' }
+    if ($RoutingCheck) { $prefix = 'P63' }
     $tag = "$prefix-$head-$(Get-Date -Format yyyyMMddHHmmss)"
     $dest = (New-Item -ItemType Directory -Path "target\vm-lab\Builds\$tag").FullName
     $archive = "target\vm-lab\Xray-windows-64-v26.12.22.zip"
@@ -26,7 +31,7 @@ try {
     $env:RUSTFLAGS = '-C target-feature=+crt-static'
     $features = if ($Portable) { 'portable' } else { 'vm-renderer' }
     $options = @('--locked','--bin','happrs','--target',$triple,'--features',$features)
-    if ($TunCheck -and !$TunRecovery) { $options = @('--locked','--bin','happrs','--target',$triple) }
+    if ($TunCheck -and !$TunRecovery -and !$RoutingCheck) { $options = @('--locked','--bin','happrs','--target',$triple) }
     $buildProfile = 'debug'
     if ($Portable) {
         $buildProfile = 'release'
@@ -60,6 +65,7 @@ try {
         Set-Content -Encoding UTF8 "$dest\guest.cs"
     $launcherOptions = @()
     if ($LiveTun) { $launcherOptions = @('/define:LIVE_TUN') }
+    if ($RoutingCheck) { $launcherOptions = @('/define:ROUTING_CHECK') }
     if ($Graphical) { $launcherOptions = @('/target:winexe','/define:GUI') }
     if ($Portable) { $launcherOptions = @('/target:winexe','/define:GUI,PORTABLE') }
     & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 @launcherOptions "/out:$dest\HappRS-$tag.exe" "$dest\guest.cs"

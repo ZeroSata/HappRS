@@ -1,4 +1,4 @@
-// Synthetic by default. Only a separate LIVE_TUN build tests the selected 8bit server.
+// Synthetic by default. Live tests require a separate build.
 using System;
 using System.IO;
 using System.Diagnostics;
@@ -22,15 +22,34 @@ class P60Guest {
             @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters",
             "VirtualMachineName", null), "HappRS-P3")) return 1;
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) {
-            Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName) {
+            var elevated = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName) {
                 UseShellExecute = true, Verb = "runas"
             });
+#if ROUTING_CHECK
+            elevated.WaitForExit();
+            if (elevated.ExitCode != 0) return elevated.ExitCode;
+            var gui = new ProcessStartInfo(Verify("happrs.exe","@APP@"), "--wgpu") {
+                UseShellExecute = false, WorkingDirectory = Root
+            };
+            gui.EnvironmentVariables["LOCALAPPDATA"] = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "@TAG@", "editor");
+            Process.Start(gui);
+#endif
             return 0;
         }
         Verify("xray.exe","@CORE@");
         Verify("wintun.dll","@DLL@");
         var check = new ProcessStartInfo(Verify("p34-tests.exe","@TEST@"),
-#if LIVE_TUN
+#if ROUTING_CHECK
+            "--ignored --exact xray::live::routes::p63_guest --nocapture");
+        if (Process.GetProcessesByName("happrs").Length != 0 ||
+            Process.GetProcessesByName("xray").Length != 0) return 2;
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var run = Path.Combine(local, "@TAG@");
+        check.EnvironmentVariables["LOCALAPPDATA"] = Path.Combine(run, Guid.NewGuid().ToString("N"));
+        check.EnvironmentVariables["HAPPRS_EDITOR"] = Path.Combine(run, "editor");
+        check.EnvironmentVariables["HAPPRS_SOURCE"] = Path.Combine(local, "HappRS", "catalog.db");
+#elif LIVE_TUN
             "--ignored --exact xray::live::p61_guest --nocapture");
         check.EnvironmentVariables["HAPPRS_LIVE_TUN"] = "8bit";
         using (var power = Process.Start(new ProcessStartInfo(
@@ -45,8 +64,13 @@ class P60Guest {
         check.EnvironmentVariables["HAPPRS_GUEST_CHECK"] = "HappRS-P3";
         using (var test = Process.Start(check)) {
             test.WaitForExit();
-            Console.WriteLine("TUN check exit code: " + test.ExitCode + ". Press Enter.");
+            Console.WriteLine("Guest check exit code: " + test.ExitCode);
+#if ROUTING_CHECK
+            if (test.ExitCode == 0) System.Threading.Thread.Sleep(12000);
+            else Console.ReadLine();
+#else
             Console.ReadLine();
+#endif
             return test.ExitCode;
         }
     }

@@ -1,5 +1,6 @@
 //! Explicit Hyper-V test. No credentials, response bodies or addresses in output.
 mod recovery;
+mod routes;
 use super::*;
 use crate::platform::{proxy::Backend, tun::Network};
 use happrs::{
