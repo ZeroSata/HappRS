@@ -6,6 +6,7 @@
 mod jobs;
 mod latency;
 mod logbook;
+mod maintenance;
 mod platform;
 mod schedule;
 mod ui;

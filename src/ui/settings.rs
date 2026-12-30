@@ -10,7 +10,7 @@ pub(super) struct Options {
     pub tun: happrs::engine::tun::Options,
     #[cfg(windows)]
     tray: Option<desktop::Tray>,
-    startup: Option<bool>,
+    pub(super) startup: Option<bool>,
     pub connect: bool,
     pub confirm: bool,
     pub automatic: bool,
@@ -20,6 +20,24 @@ pub(super) struct Options {
     #[cfg(windows)]
     measured: Option<(i64, Option<u32>)>,
     status: String,
+}
+impl Options {
+    pub(super) fn editing(&self) -> bool {
+        #[cfg(windows)]
+        if self.echo.is_some() {
+            return true;
+        }
+        self.routes.editing()
+    }
+
+    pub(super) fn reset(&mut self) {
+        *self = Self {
+            #[cfg(windows)]
+            tray: self.tray.take(),
+            startup: self.startup.map(|_| false),
+            ..Default::default()
+        };
+    }
 }
 impl Client<'_> {
     #[cfg(windows)]
@@ -325,6 +343,8 @@ impl Client<'_> {
         ui.separator();
         ui.heading("Маршрутизация");
         self.options.routes.show(ui, self.data);
+        ui.separator();
+        self.maintenance_rows(ui);
     }
 }
 #[cfg(windows)]

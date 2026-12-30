@@ -55,7 +55,7 @@ pub(super) fn actions(
     }
 }
 
-fn modal(ctx: &Context, key: &str) -> Modal {
+pub(super) fn modal(ctx: &Context, key: &str) -> Modal {
     Modal::new(Id::unique(key))
         .backdrop_color(Color32::from_black_alpha(162))
         .frame(

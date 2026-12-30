@@ -2,6 +2,7 @@ mod catalog;
 mod dialogs;
 mod intake;
 mod logs;
+mod maintenance;
 mod metadata;
 use crate::logbook::{Event as Record, Journal};
 mod navigation;
@@ -29,6 +30,7 @@ pub struct Client<'a> {
     data: &'a mut Catalog,
     pub schedule: crate::schedule::Schedule,
     options: settings::Options,
+    maintenance: maintenance::Panel,
     journal: Journal,
     errors_only: bool,
     saved: Option<String>,
@@ -83,6 +85,7 @@ impl<'a> Client<'a> {
             expanded: data.expanded,
             schedule: Default::default(),
             options: Default::default(),
+            maintenance: Default::default(),
             journal: Journal::default(),
             errors_only: false,
             saved: None,
@@ -186,6 +189,9 @@ impl<'a> Client<'a> {
     }
 
     fn tick(&mut self, ctx: &Context) {
+        if self.poll_reset(ctx) {
+            return;
+        }
         let refreshing = self.job.refreshing;
         let previous_selection = self.data.selected;
         if let Some(message) = self.job.poll(self.data, &mut self.journal) {
@@ -250,9 +256,12 @@ impl<'a> Client<'a> {
             }
             if matches!(self.session_state.phase(), Phase::NeedsRecovery(_)) {
                 self.closing = false;
-                self.page = 0;
+                if before != self.session_state.phase() {
+                    self.page = 0;
+                }
             }
         }
+        self.poll_tunnel_reset();
         let close_requested = ctx.input(|i| i.viewport().close_requested());
         if close_requested {
             self.latency.cancel();
@@ -272,7 +281,7 @@ impl<'a> Client<'a> {
         if self.latency.progress().is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
-        if !close_requested {
+        if !close_requested && !self.maintenance.active() {
             self.poll_link();
         }
         if self.labels.is_empty() {
@@ -281,7 +290,7 @@ impl<'a> Client<'a> {
                     .insert(n.id, flags::Label::parse(&n.name, n.region.as_deref()));
             }
         }
-        if !close_requested && !self.closing {
+        if !close_requested && !self.closing && !self.maintenance.active() {
             self.automatic(ctx);
         }
         if let Some(server) = self.take_switch(close_requested) {
@@ -313,12 +322,18 @@ impl<'a> Client<'a> {
         self.paint(ui);
     }
     fn paint(&mut self, ui: &mut Ui) {
-        if !self.closing && !ui.input(|i| i.viewport().close_requested()) {
+        if !self.closing
+            && !self.maintenance.active()
+            && !ui.input(|i| i.viewport().close_requested())
+        {
             self.commands(ui.ctx());
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::from_gray(25)))
             .show(ui, |ui| {
+                if self.maintenance.active() {
+                    ui.disable();
+                }
                 let area = ui.max_rect();
                 let mut nav = area;
                 nav.set_width(
@@ -365,7 +380,10 @@ impl<'a> Client<'a> {
                         self.page = 0;
                     }
                 }
-                self.dialogs(ui);
+                if !self.maintenance.active() {
+                    self.dialogs(ui);
+                }
             });
+        self.maintenance_dialog(ui.ctx());
     }
 }

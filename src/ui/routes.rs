@@ -14,6 +14,10 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn editing(&self) -> bool {
+        self.editor.is_some() || self.pending.is_some()
+    }
+
     fn start(&mut self, source: i64, mut draft: Option<Editor>) {
         self.message.clear();
         if draft.is_none() {
