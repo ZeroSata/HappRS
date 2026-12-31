@@ -8,6 +8,9 @@
 # Local agent instructions, research, plans and reports
 /agent.md
 /AGENTS.md
+/Codex.md
+/.agents/
+/.codex/
 /plan.md
 /spec.md
 /function.md
