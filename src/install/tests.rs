@@ -45,10 +45,19 @@ fn rejects_unexpected_paths_checksums_and_incompatible_catalog_before_swap() {
         archive("catalog.db", false),
         archive("README.txt", true),
     ] {
-        assert!(install(zip, app, &db, app).is_err());
+        assert!(install(zip, app, &db, app, |_, _| unreachable!()).is_err());
         assert!(!app.join("Backups").exists());
     }
-    assert!(install(archive("README.txt", false), app, &db, app).is_err());
+    assert!(
+        install(
+            archive("README.txt", false),
+            app,
+            &db,
+            app,
+            |_, _| unreachable!()
+        )
+        .is_err()
+    );
     assert!(!app.join("catalog.db").exists());
     for name in FILES {
         assert_eq!(fs::read(app.join(name)).unwrap(), b"previous");
@@ -56,11 +65,16 @@ fn rejects_unexpected_paths_checksums_and_incompatible_catalog_before_swap() {
 }
 
 #[test]
-fn failed_move_restores_every_previous_file() {
+fn recovery_resumes_after_partial_swap_and_partial_rollback() {
     let app = tempfile::tempdir().unwrap();
     let stage = tempfile::tempdir_in(&app).unwrap();
-    let backup = tempfile::tempdir_in(&app).unwrap();
+    let old = app.path().join(PENDING).join("old");
+    fs::create_dir_all(&old).unwrap();
+    File::create_new(app.path().join(PENDING).join(SWAPPING)).unwrap();
     existing(app.path());
+    for name in FILES {
+        copy_regular(&app.path().join(name), &old.join(name)).unwrap();
+    }
     let readers = package::extract(archive("README.txt", false), stage.path()).unwrap();
     fs::rename(
         stage.path().join("happrs.exe"),
@@ -68,9 +82,12 @@ fn failed_move_restores_every_previous_file() {
     )
     .unwrap();
     assert!(matches!(
-        replace(app.path(), stage.path(), backup.path(), readers),
+        replace(app.path(), stage.path(), readers),
         Err(Failure::Update)
     ));
+    publish(&old.join(FILES[0]), &app.path().join(FILES[0]), true).unwrap();
+    restore(app.path()).unwrap();
+    assert!(!app.path().join(PENDING).exists());
     for name in FILES {
         assert_eq!(fs::read(app.path().join(name)).unwrap(), b"previous");
     }
@@ -78,7 +95,7 @@ fn failed_move_restores_every_previous_file() {
 
 #[cfg(windows)]
 #[test]
-fn running_portable_preserves_protected_catalog() {
+fn portable_trial_and_rollback_preserve_protected_catalog() {
     use crate::{
         maintenance::tests::{protected, seed},
         schedule::Schedule,
@@ -90,17 +107,17 @@ fn running_portable_preserves_protected_catalog() {
     use std::{env, process::Command};
 
     let exe = env::current_exe().unwrap();
-    if exe.file_name().unwrap() != "happrs.exe" {
+    if exe.file_name().unwrap() != ".happrs-update-helper.exe" {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path();
         existing(app);
-        let child = app.join("happrs.exe");
+        let child = app.join(".happrs-update-helper.exe");
         fs::copy(exe, &child).unwrap();
         assert!(
             Command::new(&child)
                 .args([
                     "--exact",
-                    "install::tests::running_portable_preserves_protected_catalog"
+                    "install::tests::portable_trial_and_rollback_preserve_protected_catalog"
                 ])
                 .env("LOCALAPPDATA", app)
                 .status()
@@ -121,6 +138,9 @@ fn running_portable_preserves_protected_catalog() {
     let id = state.groups[0].id;
     state.groups[0].folded = false;
     storage::save(&mut db, &state).unwrap();
+    drop(db);
+    let db =
+        Connection::open_with_flags(&file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let lock = guard().unwrap();
     let other = guard().unwrap();
     lock.unlock().unwrap();
@@ -129,20 +149,40 @@ fn running_portable_preserves_protected_catalog() {
     lock.try_lock().unwrap();
     assert!(guard().is_err());
     fs::write(app.join("custom.txt"), b"keep").unwrap();
+    let failed = install(
+        archive("README.txt", false),
+        app,
+        &db,
+        &data,
+        |stage, pending| {
+            // A valid ZIP can still contain an executable that the loader cannot start.
+            fs::write(pending.join("trial.db"), b"broken disposable copy").unwrap();
+            windows::first_launch(stage, pending, "99.0.0", 1)
+        },
+    );
+    assert_eq!(failed.unwrap(), Outcome::RolledBack);
+    assert!(!app.join(PENDING).exists());
+    for name in FILES {
+        assert_eq!(fs::read(app.join(name)).unwrap(), b"previous");
+    }
     let zip = env::var_os("HAPPRS_TEST_PORTABLE_ZIP")
         .map(|p| File::open(p).unwrap())
         .unwrap_or_else(|| archive("README.txt", false));
-    install(zip, app, &db, &data).unwrap();
+    let installed = install(zip, app, &db, &data, |_, pending| {
+        assert!(pending.join("trial.db").is_file());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(installed, Outcome::Installed);
     drop(db);
     assert_eq!(fs::read(app.join("custom.txt")).unwrap(), b"keep");
     assert_ne!(fs::read(app.join("README.txt")).unwrap(), b"previous");
-    let backup = fs::read_dir(data.join("Backups"))
+    let backups = fs::read_dir(data.join("Backups"))
         .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    for path in [file, backup.join("catalog.db")] {
+        .map(|entry| entry.unwrap().path().join("catalog.db"))
+        .collect::<Vec<_>>();
+    assert_eq!(backups.len(), 2);
+    for path in std::iter::once(file).chain(backups) {
         let mut db = Connection::open(path).unwrap();
         let after = storage::load_with(&mut db, false, platform::protect).unwrap();
         assert_eq!(protected(&db), saved);

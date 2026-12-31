@@ -19,6 +19,15 @@ use std::process::ExitCode;
 
 fn launch() -> Result<(), Failure> {
     #[cfg(windows)]
+    if install::dispatch()? {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let trial_path = install::trial_database()?;
+    #[cfg(not(windows))]
+    let trial_path: Option<std::path::PathBuf> = None;
+    let trial = trial_path.is_some();
+    #[cfg(windows)]
     if std::env::args_os().skip(1).any(|s| s == "--open-url") {
         let mut args = std::env::args_os().skip(1);
         if args.next().is_none_or(|a| a != "--open-url") || args.len() != 1 {
@@ -30,7 +39,8 @@ fn launch() -> Result<(), Failure> {
             .ok_or(Failure::Mode)?;
         return platform::links::deliver(zeroize::Zeroizing::new(link)).map_err(|_| Failure::Link);
     }
-    let portable = cfg!(all(windows, feature = "portable")) && std::env::args_os().len() == 1;
+    let portable =
+        cfg!(all(windows, feature = "portable")) && (trial || std::env::args_os().len() == 1);
     let renderer = if portable || std::env::args_os().any(|a| a == "--wgpu") {
         #[cfg(feature = "vm-renderer")]
         {
@@ -52,7 +62,7 @@ fn launch() -> Result<(), Failure> {
     let demo = std::env::args_os().any(|a| a == "--demo");
     let simulate = std::env::args_os().any(|a| a == "--simulate");
     let real = portable || std::env::args_os().any(|a| a == "--xray");
-    let listen = portable || std::env::args_os().any(|a| a == "--listen-links");
+    let listen = (portable && !trial) || std::env::args_os().any(|a| a == "--listen-links");
     if (listen && (!cfg!(windows) || demo))
         || (real && (demo || simulate || !cfg!(windows)))
         || (simulate && !demo)
@@ -70,8 +80,14 @@ fn launch() -> Result<(), Failure> {
     } else {
         None
     };
+    let guard = if !demo && !trial {
+        Some(install::guard()?)
+    } else {
+        None
+    };
     #[cfg(windows)]
     if !demo
+        && !trial
         && platform::database(false)?
             .with_file_name("proxy.db")
             .try_exists()
@@ -85,9 +101,11 @@ fn launch() -> Result<(), Failure> {
             Err(_) => return Err(Failure::Recovery),
         }
     }
-    let guard = if !demo { Some(install::guard()?) } else { None };
-    let mut db =
-        rusqlite::Connection::open(platform::database(demo)?).map_err(|_| Failure::Storage)?;
+    let database = match &trial_path {
+        Some(path) => path.clone(),
+        None => platform::database(demo)?,
+    };
+    let mut db = rusqlite::Connection::open(database).map_err(|_| Failure::Storage)?;
     let mut catalog =
         storage::load_with(&mut db, demo, platform::protect).map_err(|_| Failure::Storage)?;
     let schedule = if demo {
@@ -100,13 +118,17 @@ fn launch() -> Result<(), Failure> {
     let state = &mut catalog;
     let mut request = None;
     let pending = &mut request;
+    let mut trial_frames = 0;
+    let frames = &mut trial_frames;
     eframe::run_native(
         concat!("HappRS ", env!("CARGO_PKG_VERSION")),
         options,
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
             let mut app = ui::Client::new(state, demo, worker);
-            if portable {
+            if trial {
+                app.trial_frames = Some(frames);
+            } else if portable {
                 app.install = Some(pending);
             }
             #[cfg(windows)]
@@ -119,7 +141,7 @@ fn launch() -> Result<(), Failure> {
                 app.enable_simulation();
             }
             #[cfg(windows)]
-            if real {
+            if real && !trial {
                 app.enable_xray();
             }
             Ok(Box::new(app))
@@ -127,11 +149,20 @@ fn launch() -> Result<(), Failure> {
     )
     .map_err(|_| Failure::Window)?;
     drop(job);
+    if let Some(path) = trial_path {
+        drop(db);
+        if trial_frames == 3 {
+            std::fs::File::create_new(path.with_file_name("ready"))
+                .and_then(|file| file.sync_all())
+                .map_err(|_| Failure::UpdateTrial)?;
+            return Ok(());
+        }
+        return Err(Failure::UpdateTrial);
+    }
     storage::save(&mut db, &catalog).map_err(|_| Failure::Storage)?;
+    drop(db);
     if let Some(request) = request {
-        request.apply(&db, guard.ok_or(Failure::Update)?)?;
-        #[cfg(all(windows, feature = "portable"))]
-        platform::updated();
+        request.apply(guard.ok_or(Failure::Update)?)?;
     }
     Ok(())
 }
@@ -166,7 +197,11 @@ fn main() -> ExitCode {
     }
     let result = diagnostics::run(&mut std::io::stderr(), launch);
     #[cfg(all(windows, feature = "portable"))]
-    if let Err(failure) = result {
+    if let Err(failure) = result
+        && !std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--trial-happrs-update")
+    {
         platform::startup_error(failure);
     }
     match result {
@@ -177,6 +212,6 @@ fn main() -> ExitCode {
         Err(Failure::Recovery) => ExitCode::from(6),
         Err(Failure::Mode) => ExitCode::from(5),
         Err(Failure::Link) => ExitCode::from(7),
-        Err(Failure::Update | Failure::Restore) => ExitCode::from(9),
+        Err(Failure::Update | Failure::UpdateTrial | Failure::Restore) => ExitCode::from(9),
     }
 }

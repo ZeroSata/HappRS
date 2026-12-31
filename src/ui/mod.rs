@@ -28,6 +28,8 @@ use happrs::engine::SessionWorker;
 use happrs::session::Phase;
 use happrs::{domain::Catalog, subscriptions::Request};
 pub struct Client<'a> {
+    // Two UI passes followed by a close request from the trial rather than the user.
+    pub trial_frames: Option<&'a mut u8>,
     pub install: Option<&'a mut Option<crate::install::Request>>,
     data: &'a mut Catalog,
     pub schedule: crate::schedule::Schedule,
@@ -78,10 +80,24 @@ pub struct Client<'a> {
 
 impl eframe::App for Client<'_> {
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if let Some(frames) = &mut self.trial_frames {
+            if **frames == 2 && !ctx.input(|i| i.viewport().close_requested()) {
+                **frames = 3;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            return;
+        }
         // The worker and schedule must also run when hidden in the tray.
         self.tick(ctx);
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        if let Some(frames) = &mut self.trial_frames {
+            if **frames < 2 {
+                **frames += 1;
+                ui.ctx().request_repaint();
+            }
+            ui.disable();
+        }
         self.paint(ui);
     }
 }
@@ -113,6 +129,7 @@ impl<'a> Client<'a> {
             component_check: Default::default(),
             updates: Default::default(),
             install: None,
+            trial_frames: None,
             license: None,
             add: false,
             kind: Default::default(),
@@ -342,7 +359,8 @@ impl<'a> Client<'a> {
         self.paint(ui);
     }
     fn paint(&mut self, ui: &mut Ui) {
-        if !self.closing
+        if self.trial_frames.is_none()
+            && !self.closing
             && !self.maintenance.active()
             && !ui.input(|i| i.viewport().close_requested())
         {

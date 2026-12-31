@@ -184,12 +184,19 @@ impl Updates {
                         self.confirming = false;
                         ui.label(reason);
                     } else if self.confirming {
-                        ui.label("HappRS закроется, сохранит каталог и создаст резервную копию. После установки откройте happrs.exe снова.");
-                        install = ui.button(format!("Закрыть и установить {}", offer.version())).clicked();
+                        ui.label(
+                            "HappRS сохранит каталог, закроется и проверит запуск новой версии.",
+                        );
+                        install = ui
+                            .button(format!("Закрыть и установить {}", offer.version()))
+                            .clicked();
                         if ui.button("Отмена").clicked() {
                             self.confirming = false;
                         }
-                    } else if ui.button(format!("Установить {}", offer.version())).clicked() {
+                    } else if ui
+                        .button(format!("Установить {}", offer.version()))
+                        .clicked()
+                    {
                         self.confirming = true;
                     }
                 }

@@ -136,6 +136,14 @@ fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, Error> {
 }
 
 impl Release {
+    pub fn from_selected(dir: &Path, digest: &str) -> Result<Self, Error> {
+        let json = read_limited(&dir.join(JSON), MAX_JSON)?;
+        if format!("{:x}", Sha256::digest(&json)) != digest {
+            return Err(Error::Digest);
+        }
+        Self::from_bytes(&json, &read_limited(&dir.join(SIGNATURE), 64)?)
+    }
+
     pub fn from_bytes(json: &[u8], signature: &[u8]) -> Result<Self, Error> {
         authenticate(json, signature, &trusted_key()?)
     }

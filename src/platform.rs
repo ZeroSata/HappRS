@@ -17,9 +17,9 @@ pub fn startup_error(error: Failure) {
     notice(error.to_string(), true);
 }
 #[cfg(all(windows, feature = "portable"))]
-pub fn updated() {
+pub fn rolled_back() {
     notice(
-        "Обновление установлено. Закройте это сообщение и откройте happrs.exe снова.".into(),
+        "HappRS восстановил прежнюю версию. Пользовательский каталог сохранён.".into(),
         false,
     );
 }

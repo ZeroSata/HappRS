@@ -3,6 +3,7 @@ use std::{fmt, io::Write};
 #[derive(Debug, Clone, Copy)]
 pub enum Failure {
     Update,
+    UpdateTrial,
     Restore,
     Link,
     Window,
@@ -15,7 +16,8 @@ impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Update => f.write_str("Обновление не установлено. Закройте другие копии HappRS, проверьте пакет, права и свободное место."),
-            Self::Restore => f.write_str("Не удалось восстановить все файлы. Сохраните папку .happrs-backup-* и распакуйте исходный комплект заново. Каталог сохранён."),
+            Self::UpdateTrial => f.write_str("Пробный запуск обновления не завершился."),
+            Self::Restore => f.write_str("Восстановление файлов прервалось. Закройте другие копии HappRS и снова откройте happrs.exe. Состояние восстановления сохранено в .happrs-update."),
             Self::Link => f.write_str("Не удалось передать ссылку. Проверьте окно HappRS и повторите попытку."),
             Self::Mode => f.write_str("Раздельные режимы запуска — --demo --simulate и --xray для Windows."),
             Self::Recovery=>f.write_str("Не удалось восстановить прокси. Закройте другие сеансы HappRS и повторите запуск."),

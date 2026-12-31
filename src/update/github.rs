@@ -197,6 +197,11 @@ pub struct Offer {
     asset: u64,
 }
 impl Offer {
+    pub fn manifest_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(&self.bytes))
+    }
+
     /// Bind installation to the exact release the user accepted, even on a cache hit.
     pub fn open_download(&self, dir: &Path) -> Result<std::fs::File, Error> {
         let json = super::read_limited(&dir.join(JSON), MAX_JSON)?;
