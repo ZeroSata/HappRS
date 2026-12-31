@@ -2,7 +2,7 @@ use super::*;
 impl Client<'_> {
     pub(super) fn logs(&mut self, ui: &mut Ui) {
         // The application background stays dark even when Windows uses light mode.
-        *ui.visuals_mut() = Visuals::dark();
+        *ui.visuals_mut() = theme::dark_visuals();
         ui.visuals_mut().override_text_color = Some(Color32::from_gray(225));
         if self.report.is_some() {
             self.report_preview(ui);

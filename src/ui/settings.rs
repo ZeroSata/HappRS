@@ -201,7 +201,7 @@ impl Client<'_> {
     }
 
     pub(super) fn settings(&mut self, ui: &mut Ui) {
-        *ui.visuals_mut() = Visuals::dark();
+        *ui.visuals_mut() = theme::dark_visuals();
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {

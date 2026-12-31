@@ -44,7 +44,7 @@ const VERSIONS: [(&str, &str); 3] = [
 
 impl Client<'_> {
     pub(super) fn about(&mut self, ui: &mut Ui) {
-        *ui.visuals_mut() = Visuals::dark();
+        *ui.visuals_mut() = theme::dark_visuals();
         if let Some(license) = self.license {
             ui.horizontal_wrapped(|ui| {
                 let back = ui.button("‹  Назад");

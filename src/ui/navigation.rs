@@ -18,26 +18,23 @@ impl Client<'_> {
             ("terminal", "Логи"),
             ("info", "О программе"),
         ];
+        let compact = r.width() < 68.;
         for (i, (icon, title)) in items.into_iter().enumerate() {
+            if compact && i == 0 {
+                continue;
+            }
             let y = if i == 6 {
                 r.bottom() - 52.
             } else {
-                r.top() + 6. + 44. * i as f32
+                r.top() + 6. + 44. * (i - usize::from(compact)) as f32
             };
             let rect = Rect::from_min_size(pos2(r.left() + 6., y), vec2(r.width() - 12., 40.));
             let response = ui
                 .interact(rect, Id::unique(("nav", i)), Sense::click())
                 .on_hover_text(title);
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), title));
             let active = i == self.page + 2;
             let p = ui.painter();
-            if response.has_focus() {
-                p.rect_stroke(
-                    rect.expand(1.),
-                    6,
-                    Stroke::new(1., ACCENT),
-                    StrokeKind::Inside,
-                );
-            }
             if active || response.hovered() || response.has_focus() {
                 p.rect_filled(
                     rect,
@@ -58,6 +55,7 @@ impl Client<'_> {
                     ACCENT,
                 );
             }
+            theme::focus_ring(ui, &response, 6);
             icons::icon(
                 p,
                 icon,
@@ -76,6 +74,10 @@ impl Client<'_> {
                     FontId::proportional(14.),
                     Color32::WHITE,
                 );
+            } else if response.has_focus() && !response.hovered() {
+                Tooltip::for_widget(&response).show(|ui| {
+                    ui.label(title);
+                });
             }
             if response.clicked() {
                 match i {

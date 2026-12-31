@@ -361,6 +361,18 @@ impl<'a> Client<'a> {
         self.paint(ui);
     }
     fn paint(&mut self, ui: &mut Ui) {
+        if !self.add
+            && self.dialog.is_none()
+            && !self.maintenance.active()
+            && let Some(id) = self.restore_focus
+        {
+            if ui.memory(|mem| mem.top_modal_layer().is_none()) {
+                ui.memory_mut(|mem| mem.request_focus(id));
+                self.restore_focus = None;
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
         if self.trial_frames.is_none()
             && !self.closing
             && !self.maintenance.active()
@@ -375,15 +387,15 @@ impl<'a> Client<'a> {
                     ui.disable();
                 }
                 let area = ui.max_rect();
+                let compact = area.width() < 700.;
                 let mut nav = area;
-                nav.set_width(
+                nav.set_width(if compact {
+                    60.
+                } else {
                     68. + 96.
-                        * ui.ctx().animate_bool_with_time(
-                            Id::unique("expand"),
-                            self.expanded,
-                            0.16,
-                        ),
-                );
+                        * ui.ctx()
+                            .animate_bool_with_time(Id::unique("expand"), self.expanded, 0.16)
+                });
                 self.navigation(ui, nav);
                 if self.page != 3 {
                     self.report = None;
@@ -398,11 +410,20 @@ impl<'a> Client<'a> {
                 body.min.x = nav.right();
                 if self.page == 0 {
                     let mut right = body;
-                    right.min.x = body.center().x;
+                    right.min.x = if compact {
+                        body.right() - 218.
+                    } else {
+                        body.center().x
+                    };
                     body.max.x = right.left();
                     self.session_panel(ui, right);
                 }
-                let mut content = ui.new_child(UiBuilder::new().max_rect(body.shrink(24.)));
+                let mut content =
+                    ui.new_child(UiBuilder::new().max_rect(body.shrink(if compact {
+                        12.
+                    } else {
+                        24.
+                    })));
                 content.heading(
                     RichText::new(
                         ["Серверы", "Настройки", "Статистика", "Логи", "О программе"][self.page],

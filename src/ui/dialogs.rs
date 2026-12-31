@@ -25,6 +25,7 @@ pub(super) fn actions(
         if response.hovered() || response.has_focus() {
             p.rect_filled(r, 5, Color32::from_white_alpha(20));
         }
+        theme::focus_ring(ui, &response, 5);
         let color = if delete {
             Color32::LIGHT_RED
         } else {
@@ -93,16 +94,11 @@ impl Client<'_> {
         for remote in [false, true] {
             ctx.data_mut(|d| d.remove::<text_edit::TextEditState>(Id::unique(("draft", remote))));
         }
-        if let Some(id) = self.restore_focus.take() {
-            ctx.memory_mut(|mem| mem.request_focus(id));
-        }
         self.kind = Default::default();
         self.paste = false;
         self.form_open = false;
         self.from_browser = false;
-        if self.links.is_some() {
-            ctx.request_repaint();
-        }
+        ctx.request_repaint();
         self.add = false;
         self.dialog = None;
         self.submitting = false;
@@ -120,18 +116,19 @@ impl Client<'_> {
         let ctx = ui.ctx();
         if self.add {
             let height = ctx.content_rect().height();
-            if !self.form_open {
+            let opening = !self.form_open;
+            if opening {
                 self.form_open = true;
-                self.restore_focus = ctx.memory(|m| m.focused());
+                self.restore_focus = ctx.memory(|m| m.focused()).or(Some(Id::unique(("nav", 1))));
             }
             let mut close = false;
             let m = modal(ctx, "add").show(ctx, |ui| {
-                *ui.visuals_mut() = Visuals::dark();
+                *ui.visuals_mut() = theme::dark_visuals();
                 ui.set_width((ctx.content_rect().width() - 110.).clamp(280., 730.));
                 close = heading(ui, "Добавить конфигурацию");
                 ui.add_space(12.);
                 ScrollArea::vertical()
-                    .max_height((height - 204.).clamp(170., 465.))
+                    .max_height((height - 178.).clamp(125., 465.))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 9.;
                         ui.add_enabled_ui(!self.submitting, |ui| {
@@ -196,7 +193,9 @@ impl Client<'_> {
                             let edit = if self.remote {
                                 TextEdit::singleline(&mut self.input)
                             } else {
-                                TextEdit::multiline(&mut self.input).desired_rows(7)
+                                TextEdit::multiline(&mut self.input)
+                                    .desired_rows(if height < 430. { 4 } else { 7 })
+                                    .lock_focus(false)
                             };
                             let field = ui.add(
                                 edit.id(Id::unique(("draft", self.remote)))
@@ -205,6 +204,10 @@ impl Client<'_> {
                                     .char_limit(happrs::import::LIMIT)
                                     .password(!self.reveal),
                             );
+                            if opening {
+                                field.request_focus();
+                                field.scroll_to_me(None);
+                            }
                             if field.changed() && self.kind == intake::Kind::Standard {
                                 let was_remote = self.remote;
                                 let draft = self.input.trim_start();
@@ -265,7 +268,7 @@ impl Client<'_> {
                                 !self.demo && !self.job.busy() && !self.input.trim().is_empty(),
                                 Button::new("Добавить")
                                     .min_size(vec2(116., 34.))
-                                    .fill(ACCENT),
+                                    .fill(theme::PRIMARY),
                             )
                             .clicked()
                         {
@@ -393,7 +396,7 @@ impl Client<'_> {
                             .fill(if deleting {
                                 Color32::from_rgb(180, 55, 60)
                             } else {
-                                ACCENT
+                                theme::PRIMARY
                             }),
                         )
                         .clicked()

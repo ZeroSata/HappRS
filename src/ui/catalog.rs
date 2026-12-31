@@ -2,8 +2,21 @@ use super::*;
 
 impl Client<'_> {
     fn search(&mut self, ui: &mut Ui) {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::hover());
-        let field = Rect::from_min_max(r.min, r.max - vec2(68., 0.));
+        let compact = ui.available_width() < 250.;
+        let (r, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), if compact { 72. } else { 40. }),
+            Sense::hover(),
+        );
+        let field = Rect::from_min_max(
+            r.min,
+            r.max
+                - if compact {
+                    vec2(0., 32.)
+                } else {
+                    vec2(68., 0.)
+                },
+        );
+        let actions = r.right_center() + vec2(0., if compact { 20. } else { 0. });
         let p = ui.painter().clone();
         p.rect_filled(field, 5, Color32::from_gray(35));
         p.rect_stroke(
@@ -41,7 +54,7 @@ impl Client<'_> {
         let busy = self.latency.progress().is_some();
         if tool(
             ui,
-            r.right_center() - vec2(47., 0.),
+            actions - vec2(47., 0.),
             if busy { "x" } else { "gauge" },
             if busy {
                 "Отменить проверку TCP"
@@ -61,7 +74,7 @@ impl Client<'_> {
         }
         let menu = tool(
             ui,
-            r.right_center() - vec2(14., 0.),
+            actions - vec2(14., 0.),
             "ellipsis",
             "Действия каталога",
             true,
@@ -103,7 +116,7 @@ impl Client<'_> {
                 ui.heading("Пока нет серверов");
                 ui.add_space(12.);
                 if ui
-                    .add_sized([158., 36.], Button::new("Добавить").fill(ACCENT))
+                    .add_sized([158., 36.], Button::new("Добавить").fill(theme::PRIMARY))
                     .clicked()
                 {
                     self.add = true;
@@ -142,6 +155,7 @@ impl Client<'_> {
         let width = ui.available_width() - 8.;
         ScrollArea::vertical()
             .auto_shrink([false, false])
+            .animated(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 for g in &mut self.data.groups {
@@ -158,15 +172,14 @@ impl Client<'_> {
                     let mut fold = false;
                     let mut pin = false;
                     ui.push_id(g.id, |ui| {
+                        let compact = width < 250.;
+                        let title_height = if g.details.updated.is_some() && !g.folded {
+                            36.
+                        } else {
+                            46.
+                        };
                         let (r, _) = ui.allocate_exact_size(
-                            vec2(
-                                width,
-                                if g.details.updated.is_some() && !g.folded {
-                                    36.
-                                } else {
-                                    46.
-                                },
-                            ),
+                            vec2(width, title_height + if compact { 34. } else { 0. }),
                             Sense::hover(),
                         );
                         ui.painter().rect_filled(
@@ -179,12 +192,20 @@ impl Client<'_> {
                             },
                             Color32::from_gray(53),
                         );
-                        let c = r.left_center();
-                        let right = r.right_center() - vec2(18., 0.);
+                        let header = Rect::from_min_size(r.min, vec2(width, title_height));
+                        let c = header.left_center();
+                        let right = if compact {
+                            r.right_bottom() - vec2(18., 17.)
+                        } else {
+                            r.right_center() - vec2(18., 0.)
+                        };
                         let can_fold = q.is_empty();
                         let hit = ui
                             .interact(
-                                Rect::from_min_max(r.min, r.max - vec2(128., 0.)),
+                                Rect::from_min_max(
+                                    header.min,
+                                    header.max - vec2(if compact { 0. } else { 128. }, 0.),
+                                ),
                                 ui.scope_id().with("fold"),
                                 if can_fold {
                                     Sense::click()
@@ -194,6 +215,7 @@ impl Client<'_> {
                             )
                             .on_hover_text(format!("{}\nСерверов {}", g.name, g.nodes.len()));
                         fold = hit.clicked();
+                        theme::focus_ring(ui, &hit, 4);
                         icons::icon(
                             ui.painter(),
                             if g.folded && can_fold {
@@ -225,7 +247,7 @@ impl Client<'_> {
                         let title = line(
                             ui,
                             &g.name,
-                            width - 146. - x - count.size().x,
+                            width - if compact { 22. } else { 146. } - x - count.size().x,
                             semibold(14.),
                             Color32::WHITE,
                         );
@@ -404,6 +426,33 @@ impl Client<'_> {
                                         ACCENT,
                                     );
                                 }
+                                theme::focus_ring(ui, &response, 3);
+                                if response.has_focus() {
+                                    ui.memory_mut(|mem| {
+                                        mem.set_focus_lock_filter(
+                                            response.id,
+                                            EventFilter {
+                                                vertical_arrows: true,
+                                                ..Default::default()
+                                            },
+                                        )
+                                    });
+                                    for (key, step) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1)] {
+                                        if ui.input_mut(|input| {
+                                            input.consume_key(Modifiers::NONE, key)
+                                        }) && let Some(next) = i.checked_add_signed(step)
+                                            && let Some(next_node) = nodes.get(next)
+                                        {
+                                            let row = rect.translate(vec2(0., 48. * step as f32));
+                                            ui.scroll_to_rect(row, None);
+                                            ui.memory_mut(|mem| {
+                                                mem.request_focus(
+                                                    ui.scope_id().with(("node", next_node.id)),
+                                                )
+                                            });
+                                        }
+                                    }
+                                }
                                 let active = connected == Some(node.id);
                                 if active {
                                     p.circle_filled(
@@ -477,6 +526,7 @@ impl Client<'_> {
                                     node.name, node.description
                                 ));
                                 if response.clicked() {
+                                    response.request_focus();
                                     chosen = Some(node.id);
                                 }
                                 let mut node_menu = |ui: &mut Ui| {

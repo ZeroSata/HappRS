@@ -817,3 +817,237 @@ fn p5_duplicates_cancellation_and_late_reply_preserve_winner() {
         "Server 4"
     );
 }
+
+#[test]
+fn keyboard_open_close_and_return_to_navigation() {
+    let mut job = Job::default();
+    let mut data = Catalog::default();
+    let mut app = Client::new(&mut data, true, &mut job);
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(560., 360.);
+    let press = |app: &mut Client, key, modifiers| {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events: [true, false]
+                    .map(|pressed| Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    })
+                    .to_vec(),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        draw_frame(&ctx, app, size, 1.);
+        draw_frame(&ctx, app, size, 1.);
+    };
+    draw_frame(&ctx, &mut app, size, 1.);
+    press(&mut app, Key::Tab, Modifiers::NONE);
+    let add = Id::unique(("nav", 1));
+    let focused = || ctx.memory(|m| m.focused());
+    assert_eq!(focused(), Some(add));
+    app.remote = false;
+    press(&mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.add);
+    assert_eq!(focused(), Some(Id::unique(("draft", false))));
+    press(&mut app, Key::Tab, Modifiers::NONE);
+    assert_ne!(focused(), Some(Id::unique(("draft", false))));
+    press(&mut app, Key::Escape, Modifiers::NONE);
+    assert!(!app.add);
+    assert_eq!(focused(), Some(add));
+    press(&mut app, Key::Tab, Modifiers::NONE);
+    assert_eq!(focused(), Some(Id::unique(("nav", 2))));
+    press(&mut app, Key::Tab, Modifiers::NONE);
+    assert_eq!(focused(), Some(Id::unique(("nav", 3))));
+    press(&mut app, Key::Space, Modifiers::NONE);
+    assert_eq!(app.page, 1);
+    press(&mut app, Key::Tab, Modifiers::SHIFT);
+    assert_eq!(focused(), Some(Id::unique(("nav", 2))));
+}
+
+#[test]
+fn compact_layout_keeps_primary_controls_visible_at_four_scales() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, true).unwrap();
+    data.groups[0].name = "Длинное название группы с несколькими словами".into();
+    data.selected = Some(11);
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, true, &mut job);
+    app.expanded = true;
+    app.enable_simulation();
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(560., 360.);
+    for scale in [1., 1.25, 1.5, 2.] {
+        for (page, expected) in [
+            (0, "Тест пинга"),
+            (1, "Настройки"),
+            (2, "Статистика"),
+            (3, "Просмотреть отчёт"),
+            (4, "Версии этой сборки"),
+        ] {
+            app.page = page;
+            draw_frame(&ctx, &mut app, size, scale);
+            let shapes = draw_frame(&ctx, &mut app, size, scale);
+            let control = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == expected => {
+                        Some((Rect::from_min_size(t.pos, t.galley.size()), s.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {expected} at {scale}"));
+            assert!(
+                Rect::from_min_size(Pos2::ZERO, size).contains_rect(control.0),
+                "{expected} {scale} {control:?}"
+            );
+            assert!(
+                control.1.expand(1.).contains_rect(control.0),
+                "{expected} {scale} {control:?}"
+            );
+        }
+        app.add = true;
+        draw_frame(&ctx, &mut app, size, scale);
+        let dialog = draw_frame(&ctx, &mut app, size, scale);
+        for expected in ["Добавить конфигурацию", "Отмена", "Добавить"]
+        {
+            assert!(
+                dialog
+                    .iter()
+                    .any(|shape| matches!(&shape.shape, Shape::Text(t)
+                if t.galley.text() == expected
+                && shape.clip_rect.intersect(Rect::from_min_size(Pos2::ZERO, size))
+                    .expand(1.).contains_rect(Rect::from_min_size(t.pos, t.galley.size())))),
+                "dialog: {expected} at {scale}"
+            );
+        }
+        app.dismiss(&ctx);
+        draw_frame(&ctx, &mut app, size, scale);
+    }
+    assert!(app.expanded);
+}
+
+#[test]
+fn accent_and_report_palette_has_readable_contrast() {
+    fn luminance(color: Color32) -> f64 {
+        let linear = |value: u8| {
+            let value = f64::from(value) / 255.;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+    }
+    for (foreground, background, minimum) in [
+        (Color32::WHITE, theme::PRIMARY, 4.5),
+        (Color32::from_gray(242), theme::PRIMARY, 4.5),
+        (MUTED, Color32::from_gray(53), 4.5),
+        (Color32::LIGHT_RED, Color32::from_gray(38), 4.5),
+        (
+            Color32::from_rgb(255, 154, 135),
+            Color32::from_gray(25),
+            4.5,
+        ),
+        (ACCENT, Color32::from_gray(69), 3.),
+    ] {
+        let light = luminance(foreground);
+        let dark = luminance(background);
+        let ratio = (light.max(dark) + 0.05) / (light.min(dark) + 0.05);
+        assert!(ratio >= minimum, "{foreground:?} {background:?} {ratio}");
+    }
+}
+
+#[test]
+fn keyboard_reaches_server_rows_below_the_viewport() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let mut data = happrs::storage::load(&mut db, true).unwrap();
+    data.groups.truncate(1);
+    let group = &mut data.groups[0];
+    group.details = Default::default();
+    group.nodes = (1..=16)
+        .map(|id| happrs::domain::Node {
+            id,
+            name: format!("Сервер {id:02}"),
+            description: "VLESS / TCP / REALITY".into(),
+            region: None,
+        })
+        .collect();
+    data.selected = None;
+    let mut job = Job::default();
+    let mut app = Client::new(&mut data, true, &mut job);
+    let ctx = Context::default();
+    theme::install(&ctx);
+    let size = vec2(560., 360.);
+    let send = |app: &mut Client, events| {
+        let mut output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        draw_frame(&ctx, app, size, 1.);
+    };
+    draw_frame(&ctx, &mut app, size, 1.);
+    let frame = draw_frame(&ctx, &mut app, size, 1.);
+    let pos = frame
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Сервер 01" => Some(t.pos + vec2(4., 7.)),
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        send(
+            &mut app,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert_eq!(app.data.selected, Some(1));
+    let press = |app: &mut Client, key| {
+        send(
+            app,
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                })
+                .to_vec(),
+        )
+    };
+    for i in 1..16 {
+        press(&mut app, Key::ArrowDown);
+        assert!(
+            ctx.memory(|m| m.focused()).is_some(),
+            "focus lost on row {}",
+            i + 1
+        );
+    }
+    press(&mut app, Key::Enter);
+    assert_eq!(app.data.selected, Some(16));
+    press(&mut app, Key::ArrowUp);
+    press(&mut app, Key::Space);
+    assert_eq!(app.data.selected, Some(15));
+}

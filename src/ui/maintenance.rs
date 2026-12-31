@@ -41,6 +41,7 @@ impl Action {
 pub(super) struct Panel {
     confirm: Option<Action>,
     acknowledged: bool,
+    focus_cancel: bool,
     task: Option<JoinHandle<Result<(), &'static str>>>,
     recovering: bool,
 }
@@ -117,8 +118,10 @@ impl Client<'_> {
             if let Some(reason) = reason {
                 response.on_disabled_hover_text(reason);
             } else if response.clicked() {
+                self.restore_focus = Some(response.id);
                 self.maintenance.confirm = Some(action);
                 self.maintenance.acknowledged = false;
+                self.maintenance.focus_cancel = true;
             }
         }
     }
@@ -167,7 +170,7 @@ impl Client<'_> {
         let mut cancel = false;
         let running = self.maintenance.task.is_some();
         let response = dialogs::modal(ctx, "maintenance").show(ctx, |ui| {
-            *ui.visuals_mut() = Visuals::dark();
+            *ui.visuals_mut() = theme::dark_visuals();
             ui.set_width((ctx.content_rect().width() - 90.).clamp(230., 430.));
             ui.heading(action.title());
             if running {
@@ -186,7 +189,11 @@ impl Client<'_> {
             }
             ui.add_space(12.);
             ui.horizontal_wrapped(|ui| {
-                cancel = ui.button("Отмена").clicked();
+                let dismiss = ui.button("Отмена");
+                if std::mem::take(&mut self.maintenance.focus_cancel) {
+                    dismiss.request_focus();
+                }
+                cancel = dismiss.clicked();
                 let enabled = self.unavailable(action).is_none()
                     && (action != ERASE || self.maintenance.acknowledged);
                 let mut button = Button::new(action.title());
@@ -199,6 +206,7 @@ impl Client<'_> {
         if !running {
             if cancel || response.should_close() {
                 self.maintenance.confirm = None;
+                ctx.request_repaint();
             } else if accept {
                 self.execute_maintenance(Request::run);
                 ctx.request_repaint();

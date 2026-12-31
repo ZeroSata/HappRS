@@ -56,7 +56,7 @@ fn launch() -> Result<(), Failure> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(ui::icons::logo())
             .with_inner_size([1002., 726.])
-            .with_min_inner_size([740., 470.]),
+            .with_min_inner_size([560., 360.]),
         ..Default::default()
     };
     let demo = std::env::args_os().any(|a| a == "--demo");

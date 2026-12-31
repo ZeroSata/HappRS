@@ -1,6 +1,25 @@
 use eframe::egui::*;
-pub const ACCENT: Color32 = Color32::from_rgb(130, 115, 255);
+pub const ACCENT: Color32 = Color32::from_rgb(171, 157, 255);
+pub const PRIMARY: Color32 = Color32::from_rgb(83, 61, 174);
 pub const MUTED: Color32 = Color32::from_gray(183);
+pub fn dark_visuals() -> Visuals {
+    let mut visuals = Visuals::dark();
+    visuals.weak_text_color = Some(MUTED);
+    visuals.selection.bg_fill = PRIMARY;
+    visuals.selection.stroke = Stroke::new(1.5, Color32::WHITE);
+    visuals
+}
+
+pub fn focus_ring(ui: &Ui, response: &Response, radius: u8) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            radius,
+            Stroke::new(2., ACCENT),
+            StrokeKind::Inside,
+        );
+    }
+}
 pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
@@ -29,14 +48,13 @@ pub fn install(ctx: &Context) {
     }
     fonts.families.insert(semibold(14.).family, regular);
     ctx.set_fonts(fonts);
-    ctx.set_visuals(Visuals::dark());
+    ctx.set_visuals(dark_visuals());
     ctx.global_style_mut(|s| {
         for style in [TextStyle::Body, TextStyle::Button] {
             s.text_styles.insert(style, FontId::proportional(14.));
         }
         s.text_styles.insert(TextStyle::Heading, semibold(24.));
         s.visuals.override_text_color = Some(Color32::from_gray(242));
-        s.visuals.selection.bg_fill = ACCENT;
         s.spacing.button_padding = vec2(10., 5.);
     });
 }
@@ -69,6 +87,7 @@ pub fn tool(
             },
         )
         .on_hover_text(hint);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled && ui.is_enabled(), hint));
     let p = ui.painter();
     if enabled && response.hovered() {
         p.rect_filled(
@@ -81,9 +100,7 @@ pub fn tool(
             }),
         );
     }
-    if response.has_focus() {
-        p.rect_stroke(r, 5, Stroke::new(1., ACCENT), StrokeKind::Inside);
-    }
+    focus_ring(ui, &response, 5);
     icons::icon(
         p,
         name,

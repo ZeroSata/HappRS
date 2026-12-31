@@ -183,7 +183,10 @@ impl Client<'_> {
                     "Для Xray запустите HappRS с --xray"
                 });
         }
-        let c = r.center_top() + vec2(0., 180.);
+        let compact = r.height() < 430.;
+        let scale = if compact { 0.74 } else { 1. };
+        let c = r.center_top() + vec2(0., if compact { 130. } else { 180. });
+        let power_rect = Rect::from_center_size(c, Vec2::splat(180. * scale));
         let error = self.worker.as_ref().and_then(SessionWorker::error);
         let (status, color) = match self.session_state.phase() {
             Phase::Idle if error.is_some() => ("ОШИБКА", Color32::LIGHT_RED),
@@ -209,24 +212,36 @@ impl Client<'_> {
         for i in (0..20).rev() {
             p.circle_filled(
                 c + vec2(0., 7.),
-                91. + i as f32,
+                (91. + i as f32) * scale,
                 Color32::from_black_alpha(6),
             );
         }
-        p.circle_stroke(c, 110., Stroke::new(1., Color32::from_white_alpha(24)));
-        p.circle_stroke(c, 105., Stroke::new(1., Color32::from_white_alpha(10)));
+        p.circle_stroke(
+            c,
+            110. * scale,
+            Stroke::new(1., Color32::from_white_alpha(24)),
+        );
+        p.circle_stroke(
+            c,
+            105. * scale,
+            Stroke::new(1., Color32::from_white_alpha(10)),
+        );
         for i in (0..25).rev() {
             let t = i as u8;
             p.circle_filled(
                 c,
-                66. + i as f32,
+                (66. + i as f32) * scale,
                 Color32::from_rgb(25 + t / 2, 25 + t / 2, 36 + t),
             );
         }
-        p.circle_stroke(c, 90., Stroke::new(1., Color32::from_white_alpha(36)));
-        p.circle_filled(c, 66., Color32::from_rgb(37, 37, 48));
-        p.circle_stroke(c, 66., Stroke::new(1.5, color.gamma_multiply(0.65)));
-        icons::icon(&p, "power", c - vec2(0., 23.), 30., color);
+        p.circle_stroke(
+            c,
+            90. * scale,
+            Stroke::new(1., Color32::from_white_alpha(36)),
+        );
+        p.circle_filled(c, 66. * scale, Color32::from_rgb(37, 37, 48));
+        p.circle_stroke(c, 66. * scale, Stroke::new(1.5, color.gamma_multiply(0.65)));
+        icons::icon(&p, "power", c - vec2(0., 23. * scale), 30. * scale, color);
         p.text(
             c + vec2(0., 9.),
             Align2::CENTER_CENTER,
@@ -244,7 +259,7 @@ impl Client<'_> {
                 .request_repaint_after(std::time::Duration::from_secs(1));
         }
         p.text(
-            c + vec2(0., 30.),
+            c + vec2(0., 30. * scale),
             Align2::CENTER_CENTER,
             format!(
                 "{:02}:{:02}:{:02}",
@@ -289,16 +304,16 @@ impl Client<'_> {
             Sense::hover()
         };
         let power = ui
-            .interact(
-                Rect::from_center_size(c, Vec2::splat(180.)),
-                Id::unique("power"),
-                sense,
-            )
+            .interact(power_rect, Id::unique("power"), sense)
             .on_hover_text(if let Some(e) = error {
                 format!("{e}\n{hint}")
             } else {
                 hint.into()
             });
+        if power.has_focus() {
+            p.circle_stroke(c, 90. * scale, Stroke::new(2., ACCENT));
+        }
+        power.widget_info(|| WidgetInfo::labeled(Role::Button, enabled && ui.is_enabled(), hint));
         if power.clicked() && !power.double_clicked() && !power.triple_clicked() {
             self.toggle(selected.as_ref());
             ui.ctx().request_repaint();
@@ -389,6 +404,10 @@ impl Client<'_> {
                 Color32::from_white_alpha(19)
             },
         );
+        theme::focus_ring(ui, &action, 5);
+        action.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, enabled && ui.is_enabled(), &caption)
+        });
         icons::icon(
             &p,
             if busy { "x" } else { "gauge" },
