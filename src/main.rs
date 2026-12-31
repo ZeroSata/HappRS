@@ -39,25 +39,22 @@ fn launch() -> Result<(), Failure> {
             .ok_or(Failure::Mode)?;
         return platform::links::deliver(zeroize::Zeroizing::new(link)).map_err(|_| Failure::Link);
     }
-    let portable =
-        cfg!(all(windows, feature = "portable")) && (trial || std::env::args_os().len() == 1);
-    let renderer = if portable || std::env::args_os().any(|a| a == "--wgpu") {
+    let force_dx12 = std::env::args_os().skip(1).any(|arg| arg == "--wgpu");
+    let portable = cfg!(all(windows, feature = "portable"))
+        && (trial || std::env::args_os().skip(1).all(|arg| arg == "--wgpu"));
+    let renderers: &[eframe::Renderer] = if force_dx12 {
         #[cfg(feature = "vm-renderer")]
         {
-            eframe::Renderer::Wgpu
+            &[eframe::Renderer::Wgpu]
         }
         #[cfg(not(feature = "vm-renderer"))]
         return Err(Failure::Renderer);
     } else {
-        eframe::Renderer::Glow
-    };
-    let options = eframe::NativeOptions {
-        renderer,
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(ui::icons::logo())
-            .with_inner_size([1002., 726.])
-            .with_min_inner_size([560., 360.]),
-        ..Default::default()
+        &[
+            eframe::Renderer::Glow,
+            #[cfg(all(windows, feature = "portable"))]
+            eframe::Renderer::Wgpu,
+        ]
     };
     let demo = std::env::args_os().any(|a| a == "--demo");
     let simulate = std::env::args_os().any(|a| a == "--simulate");
@@ -71,7 +68,7 @@ fn launch() -> Result<(), Failure> {
         return Err(Failure::Mode);
     }
     #[cfg(windows)]
-    let instance = if listen {
+    let mut instance = if listen {
         match platform::links::Instance::claim() {
             Ok(instance) => Some(instance),
             Err(_) if platform::links::existing().map_err(|_| Failure::Link)? => return Ok(()),
@@ -108,46 +105,66 @@ fn launch() -> Result<(), Failure> {
     let mut db = rusqlite::Connection::open(database).map_err(|_| Failure::Storage)?;
     let mut catalog =
         storage::load_with(&mut db, demo, platform::protect).map_err(|_| Failure::Storage)?;
-    let schedule = if demo {
+    let mut schedule = Some(if demo {
         Default::default()
     } else {
         schedule::Schedule::load(&db).map_err(|_| Failure::Storage)?
-    };
+    });
     let mut job = jobs::Job::default();
-    let worker = &mut job;
-    let state = &mut catalog;
     let mut request = None;
-    let pending = &mut request;
     let mut trial_frames = 0;
-    let frames = &mut trial_frames;
-    eframe::run_native(
-        concat!("HappRS ", env!("CARGO_PKG_VERSION")),
-        options,
-        Box::new(move |cc| {
-            ui::theme::install(&cc.egui_ctx);
-            let mut app = ui::Client::new(state, demo, worker);
-            if trial {
-                app.trial_frames = Some(frames);
-            } else if portable {
-                app.install = Some(pending);
-            }
-            #[cfg(windows)]
-            if let Some(instance) = instance {
-                app.listen(instance.attach(cc.egui_ctx.clone()));
-                app.desktop(cc.egui_ctx.clone(), portable && schedule.auto_connect);
-            }
-            app.schedule = schedule;
-            if simulate {
-                app.enable_simulation();
-            }
-            #[cfg(windows)]
-            if real && !trial {
-                app.enable_xray();
-            }
-            Ok(Box::new(app))
-        }),
-    )
-    .map_err(|_| Failure::Window)?;
+    let mut window = Err(Failure::Window);
+    for &renderer in renderers {
+        let options = eframe::NativeOptions {
+            renderer,
+            viewport: eframe::egui::ViewportBuilder::default()
+                .with_icon(ui::icons::logo())
+                .with_inner_size([1002., 726.])
+                .with_min_inner_size([560., 360.]),
+            ..Default::default()
+        };
+        let worker = &mut job;
+        let state = &mut catalog;
+        let pending = &mut request;
+        let frames = &mut trial_frames;
+        let startup_schedule = &mut schedule;
+        #[cfg(windows)]
+        let startup_instance = &mut instance;
+        window = eframe::run_native(
+            concat!("HappRS ", env!("CARGO_PKG_VERSION")),
+            options,
+            Box::new(move |cc| {
+                let schedule = startup_schedule.take().expect("first app creation");
+                ui::theme::install(&cc.egui_ctx);
+                let mut app = ui::Client::new(state, demo, worker);
+                if trial {
+                    app.trial_frames = Some(frames);
+                } else if portable {
+                    app.install = Some(pending);
+                }
+                #[cfg(windows)]
+                if let Some(instance) = startup_instance.take() {
+                    app.listen(instance.attach(cc.egui_ctx.clone()));
+                    app.desktop(cc.egui_ctx.clone(), portable && schedule.auto_connect);
+                }
+                app.schedule = schedule;
+                if simulate {
+                    app.enable_simulation();
+                }
+                #[cfg(windows)]
+                if real && !trial {
+                    app.enable_xray();
+                }
+                Ok(Box::new(app))
+            }),
+        )
+        .map_err(|_| Failure::Window);
+        // Only retry graphics startup, before the client can start a session.
+        if window.is_ok() || schedule.is_none() {
+            break;
+        }
+    }
+    window?;
     drop(job);
     if let Some(path) = trial_path {
         drop(db);
