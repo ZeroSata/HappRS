@@ -279,6 +279,7 @@ impl Client<'_> {
                 self.expanded = false;
                 self.data.expanded = false;
                 self.errors_only = false;
+                self.report = None;
                 #[cfg(feature = "vm-renderer")]
                 {
                     self.probe = Default::default();

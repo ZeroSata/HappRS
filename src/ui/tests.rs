@@ -508,15 +508,58 @@ fn p43_diagnostics_keep_secrets_out_of_view_and_file() {
                 _ => None,
             })
             .collect::<String>();
-        assert!(visible.contains("Импорт") && visible.contains("Сохранить отчёт"));
+        assert!(visible.contains("Импорт") && visible.contains("Просмотреть отчёт"));
+        assert!(!visible.contains("Сохранить отчёт"));
         assert!(!visible.contains("SECRET") && !visible.contains("fake.invalid"));
     }
-    let dir = std::env::temp_dir().join(format!("happrs-p43-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let path = dir.join(app.journal.save(&dir, true).unwrap());
-    let report = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_dir(dir).unwrap();
+    let size = vec2(740., 470.);
+    let frame = draw_frame(&ctx, &mut app, size, 1.);
+    let pos = frame
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Просмотреть отчёт" => {
+                Some(Rect::from_min_size(t.pos, t.galley.size()).center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events: vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| app.draw(ui));
+    }
+    let shown = app.report.as_ref().unwrap().text().to_owned();
+    app.journal.push(Record::Recovery);
+    for scale in [1., 1.25, 1.5, 2.] {
+        let frame = draw_frame(&ctx, &mut app, size, scale);
+        assert!(
+            frame
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == shown))
+        );
+        assert!(
+            frame.iter().any(
+                |s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Сохранить отчёт")
+            )
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let preview = app.report.as_ref().unwrap();
+    let path = dir.path().join(preview.save(dir.path()).unwrap());
+    let report = std::fs::read_to_string(path).unwrap();
+    assert_eq!(report, shown);
+    assert!(!report.contains("Очистка не завершена"));
     assert_eq!(report.lines().count(), 2);
     assert!(report.contains("Импорт") && !report.contains("запущен"));
     assert!(!report.contains("SECRET") && !report.contains("fake.invalid"));

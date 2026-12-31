@@ -2,6 +2,7 @@
 use happrs::{engine::EngineError, subscriptions::DownloadError};
 use std::{
     collections::VecDeque,
+    fmt::Write as _,
     fs,
     io::{self, Write},
     path::Path,
@@ -145,6 +146,24 @@ fn now() -> std::time::Duration {
         .unwrap_or_default()
 }
 pub struct Journal(VecDeque<(u64, Event)>);
+
+/// The text reviewed in the UI is the same text written to disk.
+pub struct Report(String);
+
+impl Report {
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+
+    pub fn save(&self, dir: &Path) -> io::Result<String> {
+        fs::create_dir_all(dir)?;
+        let name = format!("HappRS-{}.txt", now().as_millis());
+        let mut file = fs::File::create_new(dir.join(&name))?;
+        file.write_all(self.0.as_bytes())?;
+        file.flush()?;
+        Ok(name)
+    }
+}
 impl Default for Journal {
     fn default() -> Self {
         let mut j = Self(VecDeque::new());
@@ -175,28 +194,21 @@ impl Journal {
             })
         })
     }
-    pub fn save(&self, dir: &Path, errors: bool) -> io::Result<String> {
-        fs::create_dir_all(dir)?;
-        let name = format!("HappRS-{}.txt", now().as_millis());
-        let mut file = fs::File::create_new(dir.join(&name))?;
-        writeln!(
-            file,
-            "HappRS {} | UTC | {}",
-            env!("CARGO_PKG_VERSION"),
-            if errors {
-                "Ошибки"
-            } else {
-                "Все события"
-            }
-        )?;
+    pub fn report(&self, errors: bool) -> Report {
+        let filter = if errors {
+            "Ошибки"
+        } else {
+            "Все события"
+        };
+        let mut text = format!("HappRS {} | UTC | {filter}\n", env!("CARGO_PKG_VERSION"));
         for (time, kind, error, msg) in self.rows(errors) {
             writeln!(
-                file,
+                text,
                 "{time} {} {kind} · {msg}",
                 if error { "!" } else { "-" }
-            )?;
+            )
+            .expect("formatting into String cannot fail");
         }
-        file.flush()?;
-        Ok(name)
+        Report(text)
     }
 }

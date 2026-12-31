@@ -37,6 +37,7 @@ pub struct Client<'a> {
     maintenance: maintenance::Panel,
     journal: Journal,
     errors_only: bool,
+    report: Option<crate::logbook::Report>,
     saved: Option<String>,
     demo: bool,
     query: String,
@@ -110,6 +111,7 @@ impl<'a> Client<'a> {
             maintenance: Default::default(),
             journal: Journal::default(),
             errors_only: false,
+            report: None,
             saved: None,
             session_state: Default::default(),
             session_clock: Default::default(),
@@ -383,6 +385,9 @@ impl<'a> Client<'a> {
                         ),
                 );
                 self.navigation(ui, nav);
+                if self.page != 3 {
+                    self.report = None;
+                }
                 if self.page != 4 {
                     self.updates.cancel_confirmation();
                     self.license = None;
